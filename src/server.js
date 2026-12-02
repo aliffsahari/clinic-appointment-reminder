@@ -101,6 +101,13 @@ function requireStaff(req, res, next) {
   res.redirect('/staff/login');
 }
 
+// Staff pages must never be cached: UI fixes must reach staff browsers
+// immediately (they rarely hard-refresh).
+function sendNoCache(res, filePath) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.sendFile(filePath);
+}
+
 function esc(s) {
   return String(s ?? '')
     .replace(/&/g, '&amp;')
@@ -126,7 +133,7 @@ app.get('/health', (req, res) => {
 });
 
 app.get('/book', (req, res) => {
-  res.sendFile(path.join(ROOT, 'public', 'book.html'));
+  sendNoCache(res, path.join(ROOT, 'public', 'book.html'));
 });
 
 app.get('/config/services', (req, res) => {
@@ -183,19 +190,19 @@ app.post('/staff/logout', (req, res) => {
 
 // ---------- staff pages ----------
 app.get('/staff', requireStaff, (req, res) => {
-  res.sendFile(path.join(ROOT, 'public', 'dashboard.html'));
+  sendNoCache(res, path.join(ROOT, 'public', 'dashboard.html'));
 });
 
 app.get('/staff/confirm', requireStaff, (req, res) => {
-  res.sendFile(path.join(ROOT, 'public', 'confirm.html'));
+  sendNoCache(res, path.join(ROOT, 'public', 'confirm.html'));
 });
 
 app.get('/staff/outbox', requireStaff, (req, res) => {
-  res.sendFile(path.join(ROOT, 'public', 'outbox.html'));
+  sendNoCache(res, path.join(ROOT, 'public', 'outbox.html'));
 });
 
 app.get('/staff/messages', requireStaff, (req, res) => {
-  res.sendFile(path.join(ROOT, 'public', 'reply.html'));
+  sendNoCache(res, path.join(ROOT, 'public', 'reply.html'));
 });
 
 // ---------- staff API ----------
