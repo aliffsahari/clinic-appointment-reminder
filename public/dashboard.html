@@ -14,7 +14,7 @@
   <a href="/staff/outbox">Peti mesej keluar</a>
   <a href="/staff/messages">Balasan pesakit</a>
   <a href="/api/export.csv">Export CSV</a>
-  <form method="post" action="/staff/logout" style="display:inline"><input type="hidden" name="_csrf" value=""><button class="secondary" style="margin:0;padding:8px 12px">Log keluar</button></form>
+  <form method="post" action="/staff/logout" style="display:inline"><input type="hidden" name="_csrf" id="logoutCsrf"><button class="secondary" style="margin:0;padding:8px 12px">Log keluar</button></form>
 </nav>
 
 <div id="demoStrip" class="demo-strip" hidden>
@@ -55,6 +55,7 @@
   </form>
 </dialog>
 
+<script src="/csrf.js"></script>
 <script src="/dashboard.js"></script>
 </body>
 </html>

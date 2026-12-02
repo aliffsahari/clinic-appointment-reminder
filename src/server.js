@@ -74,6 +74,13 @@ app.use((req, res, next) => {
   if (!req.session.csrf) {
     req.session.csrf = crypto.randomBytes(24).toString('hex');
   }
+  // Expose the token to JS via a non-HttpOnly cookie (double-submit pattern).
+  // Static pages read this cookie and echo it in the x-csrf-token header.
+  res.cookie('clinic.csrf', req.session.csrf, {
+    sameSite: 'lax',
+    httpOnly: false,
+    secure: CONFIG.appUrl.startsWith('https://'),
+  });
   res.locals.csrf = req.session.csrf;
   const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
   if (safeMethods.has(req.method)) return next();

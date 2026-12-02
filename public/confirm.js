@@ -46,7 +46,7 @@
   function post(url, body) {
     return fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-csrf-token': window.csrfToken() },
       body: JSON.stringify(body),
     }).then(function (r) { return r.json().then(function (j) { j._status = r.status; return j; }); });
   }
@@ -66,6 +66,11 @@
       force: force,
     };
     post('/api/confirm', body).then(function (j) {
+      if (j._status === 403) {
+        alert('Sesi tamat. Muat semula muka surat dan cuba lagi.');
+        location.reload();
+        return;
+      }
       if (j._status === 409 && j.error === 'overlap') {
         force = true;
         document.getElementById('overlapWarn').hidden = false;

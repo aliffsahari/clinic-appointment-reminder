@@ -1,21 +1,15 @@
 'use strict';
-// Dashboard logic. CSRF token is injected from sessionStorage by login page;
-// simpler: we fetch it from a meta tag set by server? We keep it simple:
-// the server injects csrf into the page via cookie; double-submit uses cookie.
+// Dashboard logic. CSRF uses the double-submit cookie pattern (csrf.js).
 (function () {
   function csrf() {
-    // read csrf from the session cookie value mirrored by server header
-    // simpler approach: server accepts x-csrf-token matching session; we fetch it
-    return window.__csrf || '';
+    return window.csrfToken ? window.csrfToken() : '';
   }
-
-  // Get csrf by hitting an endpoint? Simplest robust path: the confirm page and
-  // dashboard pages include <meta name="csrf"> injected by the server. Fallback ''.
-  var meta = document.querySelector('meta[name="csrf"]');
-  if (meta) window.__csrf = meta.content;
 
   var currentTab = 'today';
   var flash = document.getElementById('flash');
+
+  var logoutField = document.getElementById('logoutCsrf');
+  if (logoutField) logoutField.value = csrf();
 
   function setFlash(html, warn) {
     flash.innerHTML = '<div class="flash' + (warn ? ' warn' : '') + '">' + html + '</div>';
