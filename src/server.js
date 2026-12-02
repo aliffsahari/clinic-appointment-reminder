@@ -460,6 +460,17 @@ function start() {
 }
 
 if (require.main === module) {
+  // Demo instances auto-seed on boot so a judge always sees sample data,
+  // even on a fresh host with an empty database. Idempotent: skips rows
+  // that already exist. Pilot instances (DEMO_MODE=false) start empty.
+  if (CONFIG.demoMode) {
+    try {
+      require(path.join(ROOT, 'scripts', 'seed.js'));
+      console.log('[startup] demo seed ensured');
+    } catch (e) {
+      console.error('[startup] demo seed failed:', e.message);
+    }
+  }
   start();
 }
 
