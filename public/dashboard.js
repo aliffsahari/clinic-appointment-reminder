@@ -137,20 +137,28 @@
     }
   });
 
-  // demo strip
+  // demo strip: fast-forward with different steps; smaller steps land inside
+  // reminder windows, 24h may overshoot tomorrow's appointments (honest UX).
   fetch('/health').then(function (r) { return r.json(); }).then(function (h) {
     if (h.demo) {
       document.getElementById('demoStrip').hidden = false;
-      document.getElementById('ffBtn').addEventListener('click', function () {
-        var btn = document.getElementById('ffBtn');
-        btn.disabled = true;
-        post('/api/demo/fast-forward', { hours: 24 }).then(function (j) {
-          btn.disabled = false;
-          document.getElementById('ffResult').textContent =
-            'Majukan ' + j.fastForwardedHours + 'j — ' + j.sentCount + ' peringatan dihantar (simulasi). Lihat Peti mesej keluar.';
-          load();
-        }).catch(function () { btn.disabled = false; });
-      });
+      function wire(btnId, hours) {
+        var btn = document.getElementById(btnId);
+        if (!btn) return;
+        btn.addEventListener('click', function () {
+          btn.disabled = true;
+          post('/api/demo/fast-forward', { hours: hours }).then(function (j) {
+            btn.disabled = false;
+            var detail = j.sentCount + ' peringatan dihantar';
+            if (j.skipped && j.skipped.length) detail += ', ' + j.skipped.length + ' dilepasi';
+            document.getElementById('ffResult').textContent =
+              '+' + j.fastForwardedHours + 'j → ' + detail + ' (simulasi). Lihat Peti mesej keluar.';
+            load();
+          }).catch(function () { btn.disabled = false; });
+        });
+      }
+      wire('ffBtn2', 2);
+      wire('ffBtn', 24);
     }
   });
 

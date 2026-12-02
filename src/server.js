@@ -403,9 +403,13 @@ api.post('/scheduler/run-now', async (req, res) => {
 });
 
 // Demo fast-forward: shift "now" ahead so a judge can watch reminders fire.
+// body: { hours: 1..48 }
+// Notes: 24h overshoots appointments happening tomorrow, so the demo UI
+// offers smaller steps too; the overdue rule still applies (appointments in
+// the past never get reminders).
 api.post('/demo/fast-forward', async (req, res) => {
   if (!CONFIG.demoMode) return res.status(403).json({ error: 'demo only' });
-  const hours = Math.min(Number(req.body.hours || 24), 48);
+  const hours = Math.min(Math.max(Number(req.body.hours || 24), 1), 48);
   const result = await runPass(db, sender, {
     nowMs: Date.now() + hours * 3600000,
     clinicName: CONFIG.clinicName,
