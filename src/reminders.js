@@ -1,0 +1,115 @@
+'use strict';
+
+// Reminder engine. Pure, testable core + cron wiring.
+//
+// Rules (P0):
+//  - day-before reminder at 09:00 MYT the previous day (configurable)
+//  - day-of reminder N hours before the appointment (default 3, configurable)
+//  - send only if: opted in (remind_day_before/day_of), consent given,
+//    not opted out, status CONFIRMED, not already sent
+//  - idempotent: sent flags in DB prevent double sends
+//  - overdue after downtime: send only if the appointment is still in the future
+
+const { dayBeforeDueIso, dayOfDueIso, isDue, utcIsoToMyt } = require('./timeutil');
+const { render } = require('./templates');
+
+// Compute which reminders are due for one appointment row at time nowMs.
+// Pure function; no I/O. Returns [{ kind, message }].
+function computeDueReminders(appointment, opts) {
+  const out = [];
+  const now = opts.nowMs;
+  const t = require('./timeutil');
+  const { date, time } = utcIsoToMyt(appointment.starts_at) || {};
+
+  const common = {
+    name: appointment.name,
+    clinic: opts.clinicName,
+    address: opts.clinicAddress,
+    date: t.formatMytDate(appointment.starts_at, opts.lang || 'ms'),
+    time,
+    day: null,
+  };
+
+  if (appointment.remind_day_before && !appointment.day_before_sent_at) {
+    const due = dayBeforeDueIso(appointment.starts_at, opts.dayBeforeClockTime);
+    if (isDue(due, now)) {
+      out.push({
+        kind: 'day_before',
+        template: 'reminder_day_before',
+        message: render(opts.templates.reminder_day_before[opts.lang || 'ms'], common),
+      });
+    }
+  }
+
+  if (appointment.remind_day_of && !appointment.day_of_sent_at) {
+    const due = dayOfDueIso(appointment.starts_at, opts.dayOfHoursBefore);
+    if (isDue(due, now)) {
+      out.push({
+        kind: 'day_of',
+        template: 'reminder_day_of',
+        message: render(opts.templates.reminder_day_of[opts.lang || 'ms'], common),
+      });
+    }
+  }
+
+  return out;
+}
+
+// Run one scheduler pass over all candidates. Returns a summary.
+async function runPass(db, sender, opts) {
+  const nowMs = opts.nowMs ?? Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const candidates = db.listCandidates(nowIso);
+  const sent = [];
+  const skipped = [];
+
+  for (const appt of candidates) {
+    // Overdue guard: only send if the appointment is still in the future.
+    if (new Date(appt.starts_at).getTime() <= nowMs) {
+      skipped.push({ id: appt.id, reason: 'appointment_in_past' });
+      continue;
+    }
+    const dues = computeDueReminders(appt, opts);
+    for (const d of dues) {
+      // Idempotency: re-check sent flag immediately before marking.
+      const fresh = db.getAppointment(appt.id);
+      if (db.reminderSentAt(fresh, d.kind)) {
+        skipped.push({ id: appt.id, kind: d.kind, reason: 'already_sent' });
+        continue;
+      }
+      const result = await sender.send({
+        appointmentId: appt.id,
+        patientId: appt.patient_id,
+        phone: appt.phone,
+        message: d.message,
+        template: d.template,
+      });
+      if (result.ok) {
+        db.markReminderSent(appt.id, d.kind);
+        sent.push({ id: appt.id, kind: d.kind, mode: result.mode });
+      } else {
+        db.logMessage({
+          appointment_id: appt.id,
+          patient_id: appt.patient_id,
+          template: d.template,
+          mode: sender.mode,
+          status: 'error',
+          error: result.error,
+        });
+        skipped.push({ id: appt.id, kind: d.kind, reason: result.error });
+      }
+    }
+  }
+
+  return { candidates: candidates.length, sentCount: sent.length, sent, skipped };
+}
+
+function startScheduler(db, sender, opts) {
+  const cron = require('node-cron');
+  const every5 = cron.schedule('*/5 * * * *', () => {
+    runPass(db, sender, opts).catch((e) => console.error('[scheduler] pass failed:', e.message));
+  });
+  return every5;
+}
+
+module.exports = { computeDueReminders, runPass, startScheduler };
