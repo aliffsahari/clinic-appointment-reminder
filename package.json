@@ -1,0 +1,26 @@
+{
+  "name": "clinic-appointment-reminder",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Staff tool for Klinik Anda 24 Jam Beranang: store confirmed appointments and send WhatsApp reminders.",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "seed": "node scripts/seed.js",
+    "reset-demo": "node scripts/seed.js --reset",
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.10.0",
+    "cookie-session": "^2.1.0",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.4.1",
+    "helmet": "^8.0.1",
+    "node-cron": "^3.0.3",
+    "pg": "^8.13.1"
+  }
+}

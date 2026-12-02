@@ -1,0 +1,51 @@
+{
+  "greeting_menu": {
+    "ms": "Salam, terima kasih menghubungi {clinic}. Kami dibuka 24 jam setiap hari.\n\nBalas:\n1 Servis\n2 Lokasi & waktu\n3 Buat temujanji\n4 Cakap dengan staf\n\nUntuk kecemasan yang mengancam nyawa, hubungi 999.",
+    "en": "Hello, thank you for contacting {clinic}. We are open 24 hours every day.\n\nReply:\n1 Services\n2 Location & hours\n3 Make an appointment\n4 Talk to staff\n\nFor life-threatening emergencies, call 999."
+  },
+  "services_list": {
+    "ms": "Servis kami termasuk:\n{services}\n\nSenarai servis dan harga boleh berubah. Untuk keterangan terkini, sila hubungi kami atau balas 4.",
+    "en": "Our services include:\n{services}\n\nService list and prices may change. For the latest details, please contact us or reply 4."
+  },
+  "location_hours": {
+    "ms": "Lokasi: {address}\nWaktu: dibuka 24 jam setiap hari.",
+    "en": "Location: {address}\nHours: open 24 hours every day."
+  },
+  "booking_link": {
+    "ms": "Untuk buat temujanji, sila gunakan pautan ini:\n{booking_url}\n\nStaf kami akan sahkan masa temujanji anda melalui WhatsApp.",
+    "en": "To make an appointment, please use this link:\n{booking_url}\n\nOur staff will confirm your appointment time via WhatsApp."
+  },
+  "talk_to_staff": {
+    "ms": "Baik, staf kami akan balas mesej anda secepat mungkin. Untuk kecemasan, datang terus ke klinik atau hubungi 999.",
+    "en": "Okay, our staff will reply to your message as soon as possible. For emergencies, come straight to the clinic or call 999."
+  },
+  "request_received": {
+    "ms": "Terima kasih {name}. Permintaan temujanji anda ({service}, {date} {window}) telah diterima. Ia BELUM disahkan. Staf kami akan hubungi anda untuk sahkan masa.",
+    "en": "Thank you {name}. Your appointment request ({service}, {date} {window}) has been received. It is NOT yet confirmed. Our staff will contact you to confirm the time."
+  },
+  "confirmation": {
+    "ms": "Salam {name}. Temujanji anda telah DISAHKAN:\n\nServis: {service}\nHari: {day}\nTarikh: {date}\nMasa: {time}\n\nPeringatan sehari sebelum: {remind_before}\nPeringatan hari temujanji: {remind_day_of}\n\nUntuk ubah masa, balas UBAH. Untuk batal, balas BATAL.",
+    "en": "Hello {name}. Your appointment is CONFIRMED:\n\nService: {service}\nDay: {day}\nDate: {date}\nTime: {time}\n\nDay-before reminder: {remind_before}\nDay-of reminder: {remind_day_of}\n\nTo change the time, reply UBAH. To cancel, reply BATAL."
+  },
+  "reminder_day_before": {
+    "ms": "Salam {name}. Peringatan: anda ada temujanji di {clinic} esok, {date}, jam {time}. Balas 1 untuk sahkan, 2 untuk tukar masa, 3 untuk batal.",
+    "en": "Hello {name}. Reminder: you have an appointment at {clinic} tomorrow, {date}, at {time}. Reply 1 to confirm, 2 to change the time, 3 to cancel."
+  },
+  "reminder_day_of": {
+    "ms": "Salam {name}. Peringatan: temujanji anda hari ini jam {time} di {clinic}, {address}. Jumpa nanti.",
+    "en": "Hello {name}. Reminder: your appointment is today at {time} at {clinic}, {address}. See you soon."
+  },
+  "reschedule_ack": {
+    "ms": "Baik {name}, permintaan ubah masa anda telah dicatat. Staf kami akan hubungi anda untuk tetapkan masa baharu.",
+    "en": "Okay {name}, your reschedule request has been noted. Our staff will contact you to set a new time."
+  },
+  "cancel_ack": {
+    "ms": "Temujanji anda telah dibatalkan. Terima kasih {name}. Untuk buat temujanji baharu, balas mesej ini semula.",
+    "en": "Your appointment has been cancelled. Thank you {name}. To make a new appointment, message us again."
+  },
+  "optout_ack": {
+    "ms": "Baik, kami akan berhenti menghantar peringatan automatik kepada nombor ini. Terima kasih.",
+    "en": "Okay, we will stop sending automated reminders to this number. Thank you."
+  },
+  "_comment": "PLACEHOLDER templates. Allowed variables only: name, clinic, service, date, time, day, address, window, remind_before, remind_day_of, booking_url, services. Never diagnosis, symptoms, IC, or visit reason."
+}

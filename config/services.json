@@ -1,0 +1,8 @@
+{
+  "services": [
+    { "id": "konsultasi", "name_ms": "Konsultasi Am", "name_en": "General Consultation" },
+    { "id": "vaksinasi", "name_ms": "Vaksinasi", "name_en": "Vaccination" },
+    { "id": "susulan", "name_ms": "Rawatan Susulan", "name_en": "Follow-up Treatment" }
+  ],
+  "_comment": "PLACEHOLDER services list. Replace with the clinic's real services and prices. Do not invent prices."
+}
