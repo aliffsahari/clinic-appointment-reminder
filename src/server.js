@@ -111,7 +111,15 @@ function esc(s) {
 }
 
 // ---------- static + public ----------
-app.use(express.static(path.join(ROOT, 'public')));
+app.use(express.static(path.join(ROOT, 'public'), {
+  setHeaders(res, filePath) {
+    // HTML must always revalidate so UI fixes reach browsers immediately.
+    if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-store');
+  },
+}));
+
+// Root: the booking page is the public front door.
+app.get('/', (req, res) => res.redirect('/book'));
 
 app.get('/health', (req, res) => {
   res.json({ ok: true, mode: sender.mode, demo: CONFIG.demoMode, time: new Date().toISOString() });
