@@ -22,10 +22,14 @@ if (process.argv.includes('--reset')) {
     console.error('Refusing to reset without DEMO_MODE=true (or --force).');
     process.exit(1);
   }
-  for (const f of [dbFile, dbFile + '-wal', dbFile + '-shm']) {
-    if (fs.existsSync(f)) fs.unlinkSync(f);
-  }
-  console.log('[seed] database reset');
+  // Empty the tables via SQL instead of deleting the file: deleting fails
+  // with EBUSY when the server is running and holding the file open.
+  const Database = require('better-sqlite3');
+  const con = new Database(dbFile);
+  con.pragma('journal_mode = WAL');
+  con.exec('DELETE FROM message_log; DELETE FROM appointments; DELETE FROM patients;');
+  con.close();
+  console.log('[seed] tables emptied (server may keep running)');
 }
 
 const { createDb } = require(path.join(ROOT, 'src', 'db'));
