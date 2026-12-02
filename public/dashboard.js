@@ -142,11 +142,14 @@
     if (h.demo) {
       document.getElementById('demoStrip').hidden = false;
       document.getElementById('ffBtn').addEventListener('click', function () {
-        post('/demo/fast-forward', { hours: 24 }).then(function (j) {
+        var btn = document.getElementById('ffBtn');
+        btn.disabled = true;
+        post('/api/demo/fast-forward', { hours: 24 }).then(function (j) {
+          btn.disabled = false;
           document.getElementById('ffResult').textContent =
             'Majukan ' + j.fastForwardedHours + 'j — ' + j.sentCount + ' peringatan dihantar (simulasi). Lihat Peti mesej keluar.';
           load();
-        });
+        }).catch(function () { btn.disabled = false; });
       });
     }
   });
