@@ -1,0 +1,417 @@
+'use strict';
+
+// Database interface. Two adapters implement the same small API:
+//  - sqlite (better-sqlite3) for local runs and demo
+//  - postgres (pg) via DATABASE_URL for hosts without a persistent disk
+//
+// Every method is synchronous-shaped from the caller's view; the pg adapter
+// is loaded lazily so local installs never require a Postgres connection.
+//
+// The interface intentionally mirrors exactly the queries the app needs —
+// no generic ORM. Data model has NO diagnosis/symptom/IC/address fields.
+
+const fs = require('fs');
+const path = require('path');
+
+const SCHEMA_SQLITE = `
+CREATE TABLE IF NOT EXISTS patients (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  phone TEXT NOT NULL UNIQUE,
+  whatsapp_consent INTEGER NOT NULL DEFAULT 0,
+  consent_at TEXT,
+  opted_out INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS appointments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  patient_id INTEGER NOT NULL REFERENCES patients(id),
+  service TEXT NOT NULL,
+  starts_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'CONFIRMED',
+  remind_day_before INTEGER NOT NULL DEFAULT 0,
+  remind_day_of INTEGER NOT NULL DEFAULT 0,
+  day_before_sent_at TEXT,
+  day_of_sent_at TEXT,
+  confirmed_by TEXT,
+  confirmed_at TEXT,
+  notes TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_appt_starts ON appointments(starts_at);
+CREATE INDEX IF NOT EXISTS idx_appt_status ON appointments(status);
+CREATE TABLE IF NOT EXISTS message_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  appointment_id INTEGER,
+  patient_id INTEGER,
+  template TEXT NOT NULL,
+  direction TEXT NOT NULL DEFAULT 'out',
+  mode TEXT NOT NULL,
+  status TEXT NOT NULL,
+  error TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reminders_queue (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  appointment_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  message TEXT NOT NULL,
+  due_at TEXT NOT NULL,
+  sent_at TEXT,
+  UNIQUE(appointment_id, kind)
+);
+`;
+
+class SqliteDb {
+  constructor(file) {
+    const Database = require('better-sqlite3');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    this.db = new Database(file);
+    this.db.pragma('journal_mode = WAL');
+    this.db.exec(SCHEMA_SQLITE);
+  }
+
+  upsertPatient({ name, phone, whatsapp_consent }) {
+    const now = new Date().toISOString();
+    const row = this.db
+      .prepare('SELECT id FROM patients WHERE phone = ?')
+      .get(phone);
+    if (row) {
+      if (whatsapp_consent) {
+        this.db
+          .prepare(
+            'UPDATE patients SET name = ?, whatsapp_consent = 1, consent_at = COALESCE(consent_at, ?) WHERE id = ?'
+          )
+          .run(name, now, row.id);
+      } else {
+        this.db.prepare('UPDATE patients SET name = ? WHERE id = ?').run(name, row.id);
+      }
+      return row.id;
+    }
+    const ins = this.db
+      .prepare(
+        'INSERT INTO patients (name, phone, whatsapp_consent, consent_at, created_at) VALUES (?, ?, ?, ?, ?)'
+      )
+      .run(name, phone, whatsapp_consent ? 1 : 0, whatsapp_consent ? now : null, now);
+    return ins.lastInsertRowid;
+  }
+
+  getPatientByPhone(phone) {
+    return this.db.prepare('SELECT * FROM patients WHERE phone = ?').get(phone) || null;
+  }
+
+  setPatientOptedOut(phone, optedOut) {
+    this.db.prepare('UPDATE patients SET opted_out = ? WHERE phone = ?').run(optedOut ? 1 : 0, phone);
+  }
+
+  insertAppointment(a) {
+    const ins = this.db
+      .prepare(
+        `INSERT INTO appointments
+         (patient_id, service, starts_at, status, remind_day_before, remind_day_of, confirmed_by, confirmed_at, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        a.patient_id, a.service, a.starts_at, a.status || 'CONFIRMED',
+        a.remind_day_before ? 1 : 0, a.remind_day_of ? 1 : 0,
+        a.confirmed_by || 'staff', a.confirmed_at || new Date().toISOString(), a.notes || null
+      );
+    return ins.lastInsertRowid;
+  }
+
+  getAppointment(id) {
+    return this.db
+      .prepare(
+        `SELECT a.*, p.name, p.phone, p.opted_out, p.whatsapp_consent
+         FROM appointments a JOIN patients p ON p.id = a.patient_id WHERE a.id = ?`
+      )
+      .get(id) || null;
+  }
+
+  updateAppointmentFields(id, fields) {
+    const allowed = ['starts_at', 'status', 'remind_day_before', 'remind_day_of', 'day_before_sent_at', 'day_of_sent_at', 'notes', 'service'];
+    const sets = [];
+    const vals = [];
+    for (const k of allowed) {
+      if (k in fields) {
+        sets.push(`${k} = ?`);
+        vals.push(typeof fields[k] === 'boolean' ? (fields[k] ? 1 : 0) : fields[k]);
+      }
+    }
+    if (!sets.length) return;
+    vals.push(id);
+    this.db.prepare(`UPDATE appointments SET ${sets.join(', ')} WHERE id = ?`).run(...vals);
+  }
+
+  // Rows the scheduler may act on now. All filtering happens in SQL except
+  // due-time math which is done in JS (timezone logic lives in timeutil).
+  listCandidates(nowIso) {
+    return this.db
+      .prepare(
+        `SELECT a.*, p.name, p.phone, p.opted_out, p.whatsapp_consent
+         FROM appointments a JOIN patients p ON p.id = a.patient_id
+         WHERE a.status = 'CONFIRMED'
+           AND p.opted_out = 0
+           AND p.whatsapp_consent = 1
+           AND a.starts_at > ?
+           AND (a.remind_day_before = 1 OR a.remind_day_of = 1)`
+      )
+      .all(nowIso);
+  }
+
+  listAppointments({ from, to, statuses }) {
+    let sql = `SELECT a.*, p.name, p.phone, p.opted_out
+               FROM appointments a JOIN patients p ON p.id = a.patient_id`;
+    const conds = [];
+    const vals = [];
+    if (from) { conds.push('a.starts_at >= ?'); vals.push(from); }
+    if (to) { conds.push('a.starts_at < ?'); vals.push(to); }
+    if (statuses && statuses.length) {
+      conds.push(`a.status IN (${statuses.map(() => '?').join(',')})`);
+      vals.push(...statuses);
+    }
+    if (conds.length) sql += ' WHERE ' + conds.join(' AND ');
+    sql += ' ORDER BY a.starts_at ASC';
+    return this.db.prepare(sql).all(...vals);
+  }
+
+  searchAppointments(q) {
+    const like = `%${q}%`;
+    return this.db
+      .prepare(
+        `SELECT a.*, p.name, p.phone, p.opted_out
+         FROM appointments a JOIN patients p ON p.id = a.patient_id
+         WHERE p.name LIKE ? OR p.phone LIKE ?
+         ORDER BY a.starts_at DESC LIMIT 50`
+      )
+      .all(like, like);
+  }
+
+  hasOverlap(startsAtIso, excludeId) {
+    // A 30-minute slot guard: any CONFIRMED appointment within [start, start+30min)
+    const end = new Date(new Date(startsAtIso).getTime() + 30 * 60000).toISOString();
+    const row = excludeId
+      ? this.db.prepare(`SELECT id FROM appointments WHERE status='CONFIRMED' AND starts_at >= ? AND starts_at < ? AND id != ?`).get(startsAtIso, end, excludeId)
+      : this.db.prepare(`SELECT id FROM appointments WHERE status='CONFIRMED' AND starts_at >= ? AND starts_at < ?`).get(startsAtIso, end);
+    return !!row;
+  }
+
+  logMessage({ appointment_id, patient_id, template, direction = 'out', mode, status, error }) {
+    const ins = this.db
+      .prepare(
+        'INSERT INTO message_log (appointment_id, patient_id, template, direction, mode, status, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(appointment_id || null, patient_id || null, template, direction, mode, status, error || null, new Date().toISOString());
+    return ins.lastInsertRowid;
+  }
+
+  listMessageLog(limit = 200) {
+    return this.db
+      .prepare(
+        `SELECT m.*, p.name, p.phone FROM message_log m
+         LEFT JOIN patients p ON p.id = m.patient_id
+         ORDER BY m.created_at DESC LIMIT ?`
+      )
+      .all(limit);
+  }
+
+  markReminderSent(appointmentId, kind) {
+    const col = kind === 'day_before' ? 'day_before_sent_at' : 'day_of_sent_at';
+    this.db.prepare(`UPDATE appointments SET ${col} = ? WHERE id = ?`).run(new Date().toISOString(), appointmentId);
+  }
+
+  reminderSentAt(appointment, kind) {
+    return kind === 'day_before' ? appointment.day_before_sent_at : appointment.day_of_sent_at;
+  }
+
+  clearReminderFlags(appointmentId) {
+    this.db
+      .prepare('UPDATE appointments SET day_before_sent_at = NULL, day_of_sent_at = NULL WHERE id = ?')
+      .run(appointmentId);
+  }
+
+  countAll() {
+    const p = this.db.prepare('SELECT COUNT(*) AS c FROM patients').get().c;
+    const a = this.db.prepare('SELECT COUNT(*) AS c FROM appointments').get().c;
+    return { patients: p, appointments: a };
+  }
+}
+
+class PostgresDb {
+  constructor(databaseUrl) {
+    const { Pool } = require('pg');
+    this.pool = new Pool({ connectionString: databaseUrl });
+    // Schema created in async init(); constructor stays sync to match the
+    // interface. Call await db.init() once at startup.
+    this.ready = this._init();
+  }
+
+  async _init() {
+    await this.pool.query(`CREATE TABLE IF NOT EXISTS patients (
+      id SERIAL PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL UNIQUE,
+      whatsapp_consent BOOLEAN NOT NULL DEFAULT FALSE, consent_at TIMESTAMPTZ,
+      opted_out BOOLEAN NOT NULL DEFAULT FALSE, created_at TIMESTAMPTZ NOT NULL)`);
+    await this.pool.query(`CREATE TABLE IF NOT EXISTS appointments (
+      id SERIAL PRIMARY KEY, patient_id INTEGER NOT NULL REFERENCES patients(id),
+      service TEXT NOT NULL, starts_at TIMESTAMPTZ NOT NULL,
+      status TEXT NOT NULL DEFAULT 'CONFIRMED',
+      remind_day_before BOOLEAN NOT NULL DEFAULT FALSE,
+      remind_day_of BOOLEAN NOT NULL DEFAULT FALSE,
+      day_before_sent_at TIMESTAMPTZ, day_of_sent_at TIMESTAMPTZ,
+      confirmed_by TEXT, confirmed_at TIMESTAMPTZ, notes TEXT)`);
+    await this.pool.query('CREATE INDEX IF NOT EXISTS idx_appt_starts ON appointments(starts_at)');
+    await this.pool.query(`CREATE TABLE IF NOT EXISTS message_log (
+      id SERIAL PRIMARY KEY, appointment_id INTEGER, patient_id INTEGER,
+      template TEXT NOT NULL, direction TEXT NOT NULL DEFAULT 'out', mode TEXT NOT NULL,
+      status TEXT NOT NULL, error TEXT, created_at TIMESTAMPTZ NOT NULL)`);
+  }
+
+  async #q(text, params = []) {
+    await this.ready;
+    return this.pool.query(text, params);
+  }
+
+  async upsertPatient({ name, phone, whatsapp_consent }) {
+    const now = new Date().toISOString();
+    const r = await this.#q(
+      `INSERT INTO patients (name, phone, whatsapp_consent, consent_at, created_at)
+       VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (phone) DO UPDATE SET
+         name = EXCLUDED.name,
+         whatsapp_consent = patients.whatsapp_consent OR EXCLUDED.whatsapp_consent,
+         consent_at = COALESCE(patients.consent_at, EXCLUDED.consent_at)
+       RETURNING id`,
+      [name, phone, !!whatsapp_consent, whatsapp_consent ? now : null, now]
+    );
+    return r.rows[0].id;
+  }
+
+  async getPatientByPhone(phone) {
+    const r = await this.#q('SELECT * FROM patients WHERE phone = $1', [phone]);
+    return r.rows[0] || null;
+  }
+
+  async setPatientOptedOut(phone, optedOut) {
+    await this.#q('UPDATE patients SET opted_out = $1 WHERE phone = $2', [optedOut, phone]);
+  }
+
+  async insertAppointment(a) {
+    const r = await this.#q(
+      `INSERT INTO appointments (patient_id, service, starts_at, status, remind_day_before,
+        remind_day_of, confirmed_by, confirmed_at, notes)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+      [a.patient_id, a.service, a.starts_at, a.status || 'CONFIRMED', !!a.remind_day_before,
+       !!a.remind_day_of, a.confirmed_by || 'staff', a.confirmed_at || new Date().toISOString(), a.notes || null]
+    );
+    return r.rows[0].id;
+  }
+
+  async getAppointment(id) {
+    const r = await this.#q(
+      `SELECT a.*, p.name, p.phone, p.opted_out, p.whatsapp_consent
+       FROM appointments a JOIN patients p ON p.id = a.patient_id WHERE a.id = $1`, [id]);
+    return r.rows[0] || null;
+  }
+
+  async updateAppointmentFields(id, fields) {
+    const allowed = ['starts_at', 'status', 'remind_day_before', 'remind_day_of', 'day_before_sent_at', 'day_of_sent_at', 'notes', 'service'];
+    const sets = [];
+    const vals = [];
+    let i = 1;
+    for (const k of allowed) {
+      if (k in fields) { sets.push(`${k} = $${i++}`); vals.push(fields[k]); }
+    }
+    if (!sets.length) return;
+    vals.push(id);
+    await this.#q(`UPDATE appointments SET ${sets.join(', ')} WHERE id = $${i}`, vals);
+  }
+
+  async listCandidates(nowIso) {
+    const r = await this.#q(
+      `SELECT a.*, p.name, p.phone, p.opted_out, p.whatsapp_consent
+       FROM appointments a JOIN patients p ON p.id = a.patient_id
+       WHERE a.status = 'CONFIRMED' AND p.opted_out = FALSE AND p.whatsapp_consent = TRUE
+         AND a.starts_at > $1 AND (a.remind_day_before = TRUE OR a.remind_day_of = TRUE)`,
+      [nowIso]);
+    return r.rows;
+  }
+
+  async listAppointments({ from, to, statuses }) {
+    const conds = [];
+    const vals = [];
+    let i = 1;
+    if (from) { conds.push(`a.starts_at >= $${i++}`); vals.push(from); }
+    if (to) { conds.push(`a.starts_at < $${i++}`); vals.push(to); }
+    if (statuses && statuses.length) {
+      conds.push(`a.status = ANY($${i++})`);
+      vals.push(statuses);
+    }
+    let sql = `SELECT a.*, p.name, p.phone, p.opted_out
+               FROM appointments a JOIN patients p ON p.id = a.patient_id`;
+    if (conds.length) sql += ' WHERE ' + conds.join(' AND ');
+    sql += ' ORDER BY a.starts_at ASC';
+    const r = await this.#q(sql, vals);
+    return r.rows;
+  }
+
+  async searchAppointments(q) {
+    const r = await this.#q(
+      `SELECT a.*, p.name, p.phone, p.opted_out
+       FROM appointments a JOIN patients p ON p.id = a.patient_id
+       WHERE p.name ILIKE $1 OR p.phone ILIKE $1
+       ORDER BY a.starts_at DESC LIMIT 50`, [`%${q}%`]);
+    return r.rows;
+  }
+
+  async hasOverlap(startsAtIso, excludeId) {
+    const end = new Date(new Date(startsAtIso).getTime() + 30 * 60000).toISOString();
+    const r = excludeId
+      ? await this.#q(`SELECT id FROM appointments WHERE status='CONFIRMED' AND starts_at >= $1 AND starts_at < $2 AND id != $3`, [startsAtIso, end, excludeId])
+      : await this.#q(`SELECT id FROM appointments WHERE status='CONFIRMED' AND starts_at >= $1 AND starts_at < $2`, [startsAtIso, end]);
+    return r.rows.length > 0;
+  }
+
+  async logMessage(m) {
+    const r = await this.#q(
+      `INSERT INTO message_log (appointment_id, patient_id, template, direction, mode, status, error, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+      [m.appointment_id || null, m.patient_id || null, m.template, m.direction || 'out', m.mode, m.status, m.error || null, new Date().toISOString()]);
+    return r.rows[0].id;
+  }
+
+  async listMessageLog(limit = 200) {
+    const r = await this.#q(
+      `SELECT m.*, p.name, p.phone FROM message_log m
+       LEFT JOIN patients p ON p.id = m.patient_id
+       ORDER BY m.created_at DESC LIMIT $1`, [limit]);
+    return r.rows;
+  }
+
+  async markReminderSent(appointmentId, kind) {
+    const col = kind === 'day_before' ? 'day_before_sent_at' : 'day_of_sent_at';
+    await this.#q(`UPDATE appointments SET ${col} = $1 WHERE id = $2`, [new Date().toISOString(), appointmentId]);
+  }
+
+  reminderSentAt(appointment, kind) {
+    return kind === 'day_before' ? appointment.day_before_sent_at : appointment.day_of_sent_at;
+  }
+
+  async clearReminderFlags(appointmentId) {
+    await this.#q('UPDATE appointments SET day_before_sent_at = NULL, day_of_sent_at = NULL WHERE id = $1', [appointmentId]);
+  }
+
+  async countAll() {
+    const p = await this.#q('SELECT COUNT(*) AS c FROM patients');
+    const a = await this.#q('SELECT COUNT(*) AS c FROM appointments');
+    return { patients: Number(p.rows[0].c), appointments: Number(a.rows[0].c) };
+  }
+}
+
+function createDb(opts = {}) {
+  if (process.env.DATABASE_URL) {
+    return new PostgresDb(process.env.DATABASE_URL);
+  }
+  const file = opts.sqliteFile || process.env.SQLITE_FILE || path.join(process.cwd(), 'data', 'clinic.db');
+  return new SqliteDb(file);
+}
+
+module.exports = { createDb, SqliteDb, PostgresDb };
