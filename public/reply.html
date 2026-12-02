@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ms">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Simulasi Balasan Pesakit</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="card">
+<nav class="bar">
+  <a href="/staff">Papan pemuka</a>
+  <a href="/staff/confirm">Sahkan temujanji</a>
+  <a href="/staff/outbox">Peti mesej keluar</a>
+  <a href="/staff/messages" class="active">Balasan pesakit</a>
+</nav>
+<h1>Simulasi Balasan Pesakit</h1>
+<p class="muted">Dalam mod demo/dryrun, gunakan borang ini untuk menunjukkan balasan pesakit diproses (cth. balas "2" untuk minta tukar masa, "BATAL" untuk batal, "BERHENTI" untuk opt-out).</p>
+<form id="replyForm">
+  <label>Nombor pesakit (E.164 atau 01x…) <input id="phone" required placeholder="+60123456789"></label>
+  <label>Teks balasan <input id="text" required placeholder="cth. 1 / 2 / 3 / UBAH / BATAL / BERHENTI"></label>
+  <button class="primary" type="submit">Proses balasan</button>
+</form>
+<div id="result"></div>
+</main>
+<script>
+(function () {
+  document.getElementById('replyForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    fetch('/api/replies/simulate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: document.getElementById('phone').value, text: document.getElementById('text').value }),
+    }).then(function (r) { return r.json(); }).then(function (j) {
+      document.getElementById('result').innerHTML = '<div class="flash' + (j.intent ? '' : ' warn') + '"><pre class="wa">' +
+        JSON.stringify(j, null, 1) + '</pre></div>';
+    });
+  });
+})();
+</script>
+</body>
+</html>

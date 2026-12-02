@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ms">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Buat Temujanji — Klinik Anda 24 Jam Beranang</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="card">
+<h1>Buat Temujanji</h1>
+<p class="muted">Klinik Anda 24 Jam Beranang — dibuka 24 jam, setiap hari.</p>
+
+<form id="bookForm">
+  <label>Nama penuh
+    <input id="name" name="name" required maxlength="80" autocomplete="name">
+  </label>
+
+  <label>Nombor telefon (WhatsApp)
+    <input id="phone" name="phone" required inputmode="tel" placeholder="cth. 012-345 6789" maxlength="20">
+  </label>
+
+  <label>Servis
+    <select id="service" name="service" required></select>
+  </label>
+
+  <label>Tarikh pilihan
+    <input id="date" name="date" type="date" required>
+  </label>
+
+  <label>Waktu pilihan
+    <select id="window" name="window" required>
+      <option value="Pagi">Pagi</option>
+      <option value="Tengah hari">Tengah hari</option>
+      <option value="Petang">Petang</option>
+      <option value="Malam">Malam</option>
+      <option value="Lewat malam">Lewat malam</option>
+    </select>
+  </label>
+
+  <label>Catatan (pilihan)
+    <textarea id="note" name="note" rows="2" maxlength="200" placeholder="Jangan tulis simptom atau butiran perubahan."></textarea>
+    <small class="muted">Jangan tulis simptom atau butiran perubahan. / Do not write symptoms or medical details.</small>
+  </label>
+
+  <fieldset class="checkboxes">
+    <legend>Peringatan WhatsApp</legend>
+    <label class="check"><input type="checkbox" id="remindDayBefore"> Peringatan sehari sebelum</label>
+    <label class="check"><input type="checkbox" id="remindDayOf"> Peringatan pada hari temujanji</label>
+  </fieldset>
+
+  <label class="check consent">
+    <input type="checkbox" id="consent" required>
+    Saya setuju dihubungi melalui WhatsApp untuk temujanji dan peringatan.
+  </label>
+
+  <button type="submit" class="primary">Hantar melalui WhatsApp</button>
+  <p class="muted">Maklumat anda TIDAK disimpan di server. Butang ini hanya membuka WhatsApp dengan mesej siap ditulis. / Your details are NOT stored on the server. This button only opens WhatsApp with a prefilled message.</p>
+</form>
+
+<div id="done" hidden>
+  <h2>Seterusnya / Next</h2>
+  <p>WhatsApp sepatutnya terbuka dengan mesej siap ditulis. Tekan hantar di WhatsApp.</p>
+  <a id="waLink" class="button primary" href="#">Buka WhatsApp semula</a>
+  <p class="muted">Permintaan anda BELUM disahkan sehingga staf kami membalas.</p>
+</div>
+</main>
+
+<script src="/book.js"></script>
+</body>
+</html>

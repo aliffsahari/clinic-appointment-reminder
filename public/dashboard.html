@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ms">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Papan Pemuka Staf</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="card wide">
+<nav class="bar">
+  <a href="/staff" class="active">Papan pemuka</a>
+  <a href="/staff/confirm">Sahkan temujanji</a>
+  <a href="/staff/outbox">Peti mesej keluar</a>
+  <a href="/staff/messages">Balasan pesakit</a>
+  <a href="/api/export.csv">Export CSV</a>
+  <form method="post" action="/staff/logout" style="display:inline"><input type="hidden" name="_csrf" value=""><button class="secondary" style="margin:0;padding:8px 12px">Log keluar</button></form>
+</nav>
+
+<div id="demoStrip" class="demo-strip" hidden>
+  Mod demo. <button id="ffBtn" class="secondary" style="margin:0 8px;padding:6px 10px">Fast-forward 24 jam (lihat peringatan)</button>
+  <span id="ffResult" class="muted"></span>
+</div>
+
+<h1>Temujanji</h1>
+<div class="tabs">
+  <button data-tab="today" class="active">Hari ini</button>
+  <button data-tab="tomorrow">Esok</button>
+  <button data-tab="upcoming">Akan datang</button>
+  <button data-tab="past">Lepas</button>
+</div>
+<div class="searchrow">
+  <input id="search" placeholder="Cari nama / telefon…">
+  <button id="searchBtn" class="secondary" style="margin:0">Cari</button>
+</div>
+<div id="flash"></div>
+<table>
+  <thead><tr>
+    <th>Masa</th><th>Nama</th><th>Telefon</th><th>Servis</th><th>Status</th><th>Peringatan</th><th></th>
+  </tr></thead>
+  <tbody id="rows"><tr><td colspan="7" class="muted">Memuatkan…</td></tr></tbody>
+</table>
+</main>
+
+<dialog id="editDlg" style="max-width:420px">
+  <form method="dialog">
+    <h2>Ubah temujanji</h2>
+    <label>Tarikh <input id="eDate" type="date"></label>
+    <label>Masa <input id="eTime" type="time" step="900"></label>
+    <div class="row-actions" style="margin-top:12px">
+      <button id="eSave" value="save" class="primary">Simpan</button>
+      <button value="cancel" class="secondary">Batal</button>
+    </div>
+    <p id="eMsg" class="muted"></p>
+  </form>
+</dialog>
+
+<script src="/dashboard.js"></script>
+</body>
+</html>

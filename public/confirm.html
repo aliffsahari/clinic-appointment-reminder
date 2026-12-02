@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ms">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sahkan Temujanji</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="card">
+<h1>Sahkan Temujanji</h1>
+<p class="muted">Prefilled dari permintaan WhatsApp, atau masuk manual (walk-in / susulan).</p>
+
+<form id="confirmForm">
+  <label>Nama <input id="cName" required maxlength="80"></label>
+  <label>Telefon (WhatsApp) <input id="cPhone" required inputmode="tel" maxlength="20"></label>
+  <label>Servis <select id="cService"></select></label>
+  <label>Tarikh <input id="cDate" type="date" required></label>
+  <label>Masa <input id="cTime" type="time" step="900" required></label>
+  <label>Catatan staf (pilihan, tak dihantar) <input id="cNotes" maxlength="200"></label>
+
+  <fieldset>
+    <legend>Pilihan pesakit</legend>
+    <label class="check"><input type="checkbox" id="cRemindBefore"> Peringatan sehari sebelum</label>
+    <label class="check"><input type="checkbox" id="cRemindDayOf"> Peringatan hari temujanji</label>
+    <label class="check"><input type="checkbox" id="cConsent" required> Persetujuan WhatsApp</label>
+  </fieldset>
+
+  <div id="overlapWarn" class="flash warn" hidden>Berbahaya: waktu ini bertindih dengan temujanji lain. Tekan "Sahkan" sekali lagi untuk teruskan.</div>
+
+  <button id="confirmBtn" type="submit" class="primary">Sahkan</button>
+</form>
+
+<div id="result" hidden>
+  <h2>Disahkan ✓</h2>
+  <p>Pesakit: <strong id="rName"></strong> · Telefon: <strong id="rPhone"></strong></p>
+  <p class="muted">Mesej pengesahan (sedia untuk WhatsApp):</p>
+  <pre class="wa" id="rMsg"></pre>
+  <a id="rWa" class="button primary" target="_blank" rel="noopener">Buka WhatsApp — hantar pengesahan</a>
+  <div class="row-actions">
+    <a class="button secondary" href="/staff">Papan pemuka</a>
+    <button id="anotherBtn" class="secondary">Sahkan temujanji lain</button>
+  </div>
+</div>
+</main>
+<script src="/confirm.js"></script>
+</body>
+</html>

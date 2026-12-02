@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ms">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Peti Mesej Keluar</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="card wide">
+<nav class="bar">
+  <a href="/staff">Papan pemuka</a>
+  <a href="/staff/confirm">Sahkan temujanji</a>
+  <a href="/staff/outbox" class="active">Peti mesej keluar</a>
+  <a href="/staff/messages">Balasan pesakit</a>
+  <a href="/api/export.csv">Export CSV</a>
+</nav>
+<h1>Peti Mesej Keluar (Outbox)</h1>
+<p class="muted">Setiap percubaan menghantar direkod di sini. Dalam mod dryrun tiada mesej sebenar dihantar.</p>
+<table>
+  <thead><tr><th>Masa</th><th>Templat</th><th>Arah</th><th>Mod</th><th>Status</th><th>Nombor</th></tr></thead>
+  <tbody id="rows"><tr><td colspan="6" class="muted">Memuatkan…</td></tr></tbody>
+</table>
+</main>
+<script>
+(function () {
+  fetch('/api/messages').then(function (r) { return r.json(); }).then(function (j) {
+    var tb = document.getElementById('rows');
+    if (!j.rows.length) { tb.innerHTML = '<tr><td colspan="6" class="muted">Tiada mesej lagi.</td></tr>'; return; }
+    tb.innerHTML = j.rows.map(function (m) {
+      var masked = (m.phone || '').replace('+60', '');
+      masked = masked ? '+60 ' + masked.slice(0, 2) + '***' + masked.slice(-3) : '';
+      return '<tr><td>' + new Date(m.created_at).toISOString().slice(0, 16).replace('T', ' ') + '</td><td>' +
+        m.template + '</td><td>' + (m.direction === 'in' ? 'masuk' : 'keluar') + '</td><td>' +
+        m.mode + '</td><td>' + m.status + (m.error ? ' — ' + m.error : '') + '</td><td>' + masked + '</td></tr>';
+    }).join('');
+  });
+})();
+</script>
+</body>
+</html>
