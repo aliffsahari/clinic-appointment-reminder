@@ -432,6 +432,16 @@ function start() {
   const server = app.listen(CONFIG.port, () => {
     console.log(`[server] listening on ${CONFIG.appUrl} (mode=${sender.mode}, demo=${CONFIG.demoMode})`);
   });
+  server.on('error', (e) => {
+    if (e.code === 'EADDRINUSE') {
+      console.error(`[server] Port ${CONFIG.port} is already in use.`);
+      console.error('[server] Another server instance is still running. Close it first:');
+      console.error('[server]   - find the window running "npm start" and press Ctrl+C there, or');
+      console.error('[server]   - run:  taskkill /f /im node.exe   then start again.');
+      process.exit(1);
+    }
+    throw e;
+  });
   if (!process.env.NO_CRON) {
     startScheduler(db, sender, {
       clinicName: CONFIG.clinicName,
