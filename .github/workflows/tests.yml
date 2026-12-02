@@ -1,0 +1,23 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      STAFF_PASSWORD: ci-test-password
+      DEMO_MODE: 'true'
+      SESSION_SECRET: ci-secret
+      WHATSAPP_MODE: dryrun
+      NO_CRON: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install
+      - run: npm test
