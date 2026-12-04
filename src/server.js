@@ -388,14 +388,13 @@ api.post('/confirm', async (req, res) => {
   });
   const appt = db.getAppointment(id);
   const { time: hm } = t.utcIsoToMyt(appt.starts_at);
-  const changeBase = CONFIG.appUrl + '/change?appt=' + id + '&t=' + appointmentToken(id);
   const msg = render(messages.confirmation.ms, {
     name: appt.name, service: appt.service, clinic: CONFIG.clinicName,
     day: null, date: t.formatMytDate(appt.starts_at, 'ms'), time: hm,
     remind_before: appt.remind_day_before ? 'Ya' : 'Tidak',
     remind_day_of: appt.remind_day_of ? 'Ya' : 'Tidak',
-    ubah_link: changeBase + '&action=ubah',
-    batal_link: changeBase + '&action=batal',
+    ubah_link: changeLink(id, 'ubah'),
+    batal_link: changeLink(id, 'batal'),
   });
   // Confirmation is always offered as a wa.me link (works in every mode;
   // staff press send in their normal WhatsApp).
@@ -411,10 +410,22 @@ function appointmentToken(id) {
   return crypto.createHmac('sha256', CONFIG.sessionSecret).update('appt-change:' + id).digest('hex').slice(0, 32);
 }
 
+// Links are wrapped in parentheses in the WhatsApp message: "...&action=ubah)"
+// so clients often include the trailing ')' in the URL. End the message line
+// with a separator after the link instead.
+function changeLink(id, action) {
+  const base = CONFIG.appUrl + '/change?appt=' + id + '&t=' + appointmentToken(id);
+  return action ? base + '&action=' + action : base;
+}
+
 function validToken(id, token) {
   const expected = appointmentToken(id);
+  // WhatsApp link detection grabs trailing punctuation into URLs (e.g. the
+  // ")" closing the message line). Strip anything after the hex token.
+  const given = String(token || '').match(/^[a-f0-9]{32}/);
+  if (!given) return false;
   const a = Buffer.from(expected);
-  const b = Buffer.from(String(token || ''));
+  const b = Buffer.from(given[0]);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
