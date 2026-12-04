@@ -12,7 +12,7 @@ const crypto = require('crypto');
 const { createDb } = require('./db');
 const { createSender, waMeLink } = require('./whatsapp');
 const { runPass, startScheduler } = require('./reminders');
-const { normalisePhone } = require('./phone');
+const { normalisePhone, normaliseEmail } = require('./phone');
 const { render, parseReply } = require('./templates');
 const t = require('./timeutil');
 
@@ -40,6 +40,8 @@ if (!CONFIG.staffPassword && !CONFIG.demoMode) {
 
 const db = createDb();
 const sender = createSender(db);
+const { EmailSender } = require('./email');
+const emailSender = new EmailSender(db);
 
 const app = express();
 app.set('trust proxy', 1);
@@ -129,7 +131,7 @@ app.use(express.static(path.join(ROOT, 'public'), {
 app.get('/', (req, res) => res.redirect('/book'));
 
 app.get('/health', (req, res) => {
-  res.json({ ok: true, mode: sender.mode, demo: CONFIG.demoMode, time: new Date().toISOString() });
+  res.json({ ok: true, mode: sender.mode, demo: CONFIG.demoMode, email: emailSender.configured ? 'smtp' : 'logged', time: new Date().toISOString() });
 });
 
 app.get('/book', (req, res) => {
@@ -333,6 +335,8 @@ api.post('/confirm', async (req, res) => {
   const b = req.body || {};
   const phone = normalisePhone(String(b.phone || ''));
   if (!phone.ok) return res.status(400).json({ error: `Nombor telefon tidak sah (${phone.reason})` });
+  const email = normaliseEmail(b.email);
+  if (!email.ok) return res.status(400).json({ error: `Emel tidak sah (${email.reason})` });
   if (!b.name || String(b.name).length > 80) return res.status(400).json({ error: 'Nama tidak sah' });
   const startsAt = t.mytToUtcIso(String(b.date || ''), String(b.time || ''));
   if (!startsAt) return res.status(400).json({ error: 'Tarikh/masa tidak sah' });
@@ -343,6 +347,7 @@ api.post('/confirm', async (req, res) => {
   const patientId = db.upsertPatient({
     name: String(b.name).trim(),
     phone: phone.e164,
+    email: email.email,
     whatsapp_consent: !!b.consent,
   });
   const id = db.insertAppointment({
@@ -527,6 +532,7 @@ function start() {
       dayBeforeClockTime: CONFIG.dayBeforeClockTime,
       dayOfHoursBefore: CONFIG.dayOfHoursBefore,
       lang: 'ms',
+      emailSender,
     });
   }
   return server;

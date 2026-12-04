@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS patients (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
   phone TEXT NOT NULL UNIQUE,
+  email TEXT,
   whatsapp_consent INTEGER NOT NULL DEFAULT 0,
   consent_at TEXT,
   opted_out INTEGER NOT NULL DEFAULT 0,
@@ -70,8 +71,9 @@ class SqliteDb {
     this.db.exec(SCHEMA_SQLITE);
   }
 
-  upsertPatient({ name, phone, whatsapp_consent }) {
+  upsertPatient({ name, phone, whatsapp_consent, email }) {
     const now = new Date().toISOString();
+    const emailNorm = email ? String(email).trim().toLowerCase() : null;
     const row = this.db
       .prepare('SELECT id FROM patients WHERE phone = ?')
       .get(phone);
@@ -79,19 +81,19 @@ class SqliteDb {
       if (whatsapp_consent) {
         this.db
           .prepare(
-            'UPDATE patients SET name = ?, whatsapp_consent = 1, consent_at = COALESCE(consent_at, ?) WHERE id = ?'
+            'UPDATE patients SET name = ?, email = COALESCE(?, email), whatsapp_consent = 1, consent_at = COALESCE(consent_at, ?) WHERE id = ?'
           )
-          .run(name, now, row.id);
+          .run(name, emailNorm, now, row.id);
       } else {
-        this.db.prepare('UPDATE patients SET name = ? WHERE id = ?').run(name, row.id);
+        this.db.prepare('UPDATE patients SET name = ?, email = COALESCE(?, email) WHERE id = ?').run(name, emailNorm, row.id);
       }
       return row.id;
     }
     const ins = this.db
       .prepare(
-        'INSERT INTO patients (name, phone, whatsapp_consent, consent_at, created_at) VALUES (?, ?, ?, ?, ?)'
+        'INSERT INTO patients (name, phone, email, whatsapp_consent, consent_at, created_at) VALUES (?, ?, ?, ?, ?, ?)'
       )
-      .run(name, phone, whatsapp_consent ? 1 : 0, whatsapp_consent ? now : null, now);
+      .run(name, phone, emailNorm, whatsapp_consent ? 1 : 0, whatsapp_consent ? now : null, now);
     return ins.lastInsertRowid;
   }
 
@@ -248,8 +250,11 @@ class PostgresDb {
   async _init() {
     await this.pool.query(`CREATE TABLE IF NOT EXISTS patients (
       id SERIAL PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL UNIQUE,
+      email TEXT,
       whatsapp_consent BOOLEAN NOT NULL DEFAULT FALSE, consent_at TIMESTAMPTZ,
       opted_out BOOLEAN NOT NULL DEFAULT FALSE, created_at TIMESTAMPTZ NOT NULL)`);
+    // Migration for databases created before the email column existed.
+    await this.pool.query('ALTER TABLE patients ADD COLUMN IF NOT EXISTS email TEXT').catch(() => {});
     await this.pool.query(`CREATE TABLE IF NOT EXISTS appointments (
       id SERIAL PRIMARY KEY, patient_id INTEGER NOT NULL REFERENCES patients(id),
       service TEXT NOT NULL, starts_at TIMESTAMPTZ NOT NULL,
@@ -270,17 +275,19 @@ class PostgresDb {
     return this.pool.query(text, params);
   }
 
-  async upsertPatient({ name, phone, whatsapp_consent }) {
+  async upsertPatient({ name, phone, whatsapp_consent, email }) {
     const now = new Date().toISOString();
+    const emailNorm = email ? String(email).trim().toLowerCase() : null;
     const r = await this.#q(
-      `INSERT INTO patients (name, phone, whatsapp_consent, consent_at, created_at)
-       VALUES ($1,$2,$3,$4,$5)
+      `INSERT INTO patients (name, phone, email, whatsapp_consent, consent_at, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6)
        ON CONFLICT (phone) DO UPDATE SET
          name = EXCLUDED.name,
+         email = COALESCE(EXCLUDED.email, patients.email),
          whatsapp_consent = patients.whatsapp_consent OR EXCLUDED.whatsapp_consent,
          consent_at = COALESCE(patients.consent_at, EXCLUDED.consent_at)
        RETURNING id`,
-      [name, phone, !!whatsapp_consent, whatsapp_consent ? now : null, now]
+      [name, phone, emailNorm, !!whatsapp_consent, whatsapp_consent ? now : null, now]
     );
     return r.rows[0].id;
   }

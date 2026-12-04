@@ -41,4 +41,16 @@ function mask(e164) {
   return `+60 ${head}${hidden}${tail}`;
 }
 
-module.exports = { normalisePhone, mask };
+// Optional patient email. Simple shape check, not full RFC validation:
+// local@domain.tld, no spaces, no consecutive dots. Returns { ok, email }.
+const EMAIL_RE = /^[^\s@.]+(\.[^\s@.]+)*@[^\s@.]+(\.[^\s@.]+)+$/;
+
+function normaliseEmail(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return { ok: true, email: null }; // empty = not provided (optional)
+  if (s.length > 120) return { ok: false, reason: 'too_long' };
+  if (!EMAIL_RE.test(s)) return { ok: false, reason: 'invalid_format' };
+  return { ok: true, email: s };
+}
+
+module.exports = { normalisePhone, mask, normaliseEmail };

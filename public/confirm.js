@@ -24,6 +24,7 @@
       var data = JSON.parse(decodeURIComponent(escape(atob(b64))));
       document.getElementById('cName').value = data.name || '';
       document.getElementById('cPhone').value = data.phone || '';
+      document.getElementById('cEmail').value = data.email || '';
       document.getElementById('cDate').value = data.date || '';
       if (data.service) {
         var sel = document.getElementById('cService');
@@ -69,6 +70,7 @@
     var body = {
       name: document.getElementById('cName').value.trim(),
       phone: document.getElementById('cPhone').value.trim(),
+      email: document.getElementById('cEmail').value.trim(),
       service: document.getElementById('cService').value,
       date: document.getElementById('cDate').value,
       time: document.getElementById('cTime').value,

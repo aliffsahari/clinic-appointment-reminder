@@ -31,6 +31,7 @@
       '',
       'Nama: ' + f.name,
       'Telefon: ' + f.phone,
+      f.email ? 'Emel: ' + f.email : null,
       'Servis: ' + f.service,
       'Tarikh pilihan: ' + f.date,
       'Waktu pilihan: ' + f.window,
@@ -47,6 +48,7 @@
     var f = {
       name: document.getElementById('name').value.trim(),
       phone: document.getElementById('phone').value.trim(),
+      email: document.getElementById('email').value.trim(),
       service: document.getElementById('service').value,
       date: document.getElementById('date').value,
       window: document.getElementById('window').value,

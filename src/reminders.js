@@ -87,6 +87,19 @@ async function runPass(db, sender, opts) {
       if (result.ok) {
         db.markReminderSent(appt.id, d.kind);
         sent.push({ id: appt.id, kind: d.kind, mode: result.mode });
+        // Optional parallel email (independent channel; failure doesn't
+        // affect the WhatsApp flow). Sent after the WhatsApp-side marking
+        // so email errors can never block or duplicate the main flow.
+        if (opts.emailSender && appt.email) {
+          try {
+            await opts.emailSender.send({
+              patientId: appt.patient_id,
+              to: appt.email,
+              subject: 'Peringatan temujanji — ' + (opts.clinicName || 'Klinik'),
+              text: d.message,
+            });
+          } catch (e2) { /* logged inside EmailSender */ }
+        }
       } else {
         db.logMessage({
           appointment_id: appt.id,
