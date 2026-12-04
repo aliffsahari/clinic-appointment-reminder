@@ -71,6 +71,28 @@ th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: up
 .searchrow input { flex: 1; }
 .demo-strip { background: #fff3d6; padding: 8px 12px; border-radius: 8px; margin-bottom: 12px; font-size: .9rem; }
 pre.wa { background: #eef5f3; padding: 10px; border-radius: 8px; white-space: pre-wrap; font-size: .85rem; }
+
+/* month calendar */
+.cal-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+table.calendar { table-layout: fixed; }
+table.calendar th { text-align: center; padding: 6px 2px; }
+table.calendar td.cal-day {
+  vertical-align: top; height: 72px; padding: 4px;
+  border: 1px solid #e3eaed; border-radius: 6px; cursor: pointer;
+}
+table.calendar td.cal-day:hover { background: #f0f7f5; }
+table.calendar td.cal-today { background: #e2f2e5; border-color: var(--accent); }
+.cal-num { font-weight: 700; font-size: .85rem; color: var(--muted); }
+td.cal-today .cal-num { color: var(--accent-dark); }
+.cal-evt {
+  background: var(--accent); color: #fff; border-radius: 4px;
+  font-size: .7rem; padding: 1px 4px; margin-top: 2px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+@media (max-width: 640px) {
+  table.calendar td.cal-day { height: 54px; }
+  .cal-evt { font-size: .62rem; }
+}
 @media (max-width: 640px) {
   .card { padding: 16px; }
   table { font-size: .85rem; }

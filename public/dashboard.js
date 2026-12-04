@@ -44,6 +44,7 @@
 
   function load() {
     var url = '/api/appointments?tab=' + currentTab;
+    if (currentTab === 'day' && window.__calDate) url += '&date=' + window.__calDate;
     if (window.__q) url += '&q=' + encodeURIComponent(window.__q);
     fetch(url).then(function (r) { return r.json(); }).then(function (j) {
       var tb = document.getElementById('rows');
@@ -82,6 +83,95 @@
     if (d.length < 6) return '+60 ***';
     return '+60 ' + d.slice(0, 2) + '*'.repeat(Math.max(d.length - 5, 3)) + d.slice(-3);
   }
+
+  // ---------- month calendar ----------
+  var calMonth = (function () {
+    var p = new Date(Date.now() + 8 * 3600000);
+    return p.toISOString().slice(0, 7); // YYYY-MM in MYT
+  })();
+  var MONTH_NAMES = ['Januari', 'Februari', 'Mac', 'April', 'Mei', 'Jun', 'Julai', 'Ogos', 'September', 'Oktober', 'November', 'Disember'];
+
+  function loadCalendar() {
+    document.getElementById('calTitle').textContent =
+      MONTH_NAMES[Number(calMonth.slice(5, 7)) - 1] + ' ' + calMonth.slice(0, 4);
+    fetch('/api/appointments?tab=calendar&month=' + calMonth)
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        var byDay = {};
+        (j.rows || []).forEach(function (r) {
+          var myt = new Date(new Date(r.starts_at).getTime() + 8 * 3600000);
+          var day = String(myt.getUTCDate()).padStart(2, '0');
+          if (!byDay[day]) byDay[day] = [];
+          var hh = String(myt.getUTCHours()).padStart(2, '0');
+          var mm2 = String(myt.getUTCMinutes()).padStart(2, '0');
+          byDay[day].push({ time: hh + ':' + mm2, name: r.name, status: r.status, id: r.id });
+        });
+        renderCalendar(byDay);
+      });
+  }
+
+  function renderCalendar(byDay) {
+    var grid = document.getElementById('calGrid');
+    var [y, m] = calMonth.split('-').map(Number);
+    var todayMyt = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+    var firstDow = new Date(Date.UTC(y, m - 1, 1)).getUTCDay(); // 0=Sun
+    var daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    var html = '<thead><tr><th>Aha</th><th>Isn</th><th>Sel</th><th>Rab</th><th>Kha</th><th>Jum</th><th>Sab</th></tr></thead><tbody><tr>';
+    var cell = 0;
+    for (var s = 0; s < firstDow; s++) { html += '<td></td>'; cell++; }
+    for (var d = 1; d <= daysInMonth; d++) {
+      var key = String(d).padStart(2, '0');
+      var isToday = (calMonth + '-' + key) === todayMyt;
+      var items = (byDay[key] || []).filter(function (i) { return i.status !== 'CANCELLED'; });
+      var cls = 'cal-day' + (isToday ? ' cal-today' : '');
+      html += '<td class="' + cls + '" data-date="' + calMonth + '-' + key + '"><div class="cal-num">' + d + '</div>';
+      items.slice(0, 3).forEach(function (i) {
+        html += '<div class="cal-evt" title="' + escapeHtml(i.time + ' ' + i.name) + '">' + i.time + ' ' + escapeHtml(i.name.split(' ')[0]) + '</div>';
+      });
+      if (items.length > 3) html += '<div class="cal-evt">+' + (items.length - 3) + ' lagi</div>';
+      html += '</td>';
+      cell++;
+      if (cell % 7 === 0 && d < daysInMonth) html += '</tr><tr>';
+    }
+    while (cell % 7 !== 0) { html += '<td></td>'; cell++; }
+    html += '</tr></tbody>';
+    grid.innerHTML = html;
+  }
+
+  function shiftMonth(delta) {
+    var y = Number(calMonth.slice(0, 4));
+    var m = Number(calMonth.slice(5, 7)) + delta;
+    if (m < 1) { m = 12; y--; }
+    if (m > 12) { m = 1; y++; }
+    calMonth = y + '-' + String(m).padStart(2, '0');
+    loadCalendar();
+  }
+
+  document.getElementById('calPrev').addEventListener('click', function () { shiftMonth(-1); });
+  document.getElementById('calNext').addEventListener('click', function () { shiftMonth(1); });
+  document.getElementById('calToday').addEventListener('click', function () {
+    calMonth = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7);
+    loadCalendar();
+    window.__q = '';
+    document.getElementById('search').value = '';
+    currentTab = 'today';
+    document.querySelectorAll('.tabs button').forEach(function (x) {
+      x.classList.toggle('active', x.dataset.tab === 'today');
+    });
+    load();
+  });
+
+  // Click a day -> load that day's schedule into the table below.
+  document.getElementById('calGrid').addEventListener('click', function (e) {
+    var td = e.target.closest('td.cal-day');
+    if (!td) return;
+    document.querySelectorAll('.tabs button').forEach(function (x) { x.classList.remove('active'); });
+    currentTab = 'day';
+    window.__calDate = td.dataset.date;
+    window.__q = '';
+    document.getElementById('search').value = '';
+    load();
+  });
 
   document.querySelectorAll('.tabs button').forEach(function (b) {
     b.addEventListener('click', function () {
@@ -163,4 +253,5 @@
   });
 
   load();
+  loadCalendar();
 })();

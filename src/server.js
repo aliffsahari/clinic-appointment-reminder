@@ -225,6 +225,25 @@ api.get('/appointments', async (req, res) => {
     const from = next.toISOString();
     const to = new Date(next.getTime() + 24 * 3600000).toISOString();
     rows = db.listAppointments({ from, to });
+  } else if (tab === 'calendar') {
+    // Month view for the calendar grid: mytMonth=YYYY-MM
+    const mm = /^(\d{4})-(\d{2})$/.exec(String(req.query.month || ''));
+    const y = mm ? Number(mm[1]) : Number(mytToday.slice(0, 4));
+    const m = mm ? Number(mm[2]) : Number(mytToday.slice(5, 7));
+    const from = t.mytToUtcIso(`${y}-${String(m).padStart(2, '0')}`, '00:00');
+    const nextY = m === 12 ? y + 1 : y;
+    const nextM = m === 12 ? 1 : m + 1;
+    const to = t.mytToUtcIso(`${nextY}-${String(nextM).padStart(2, '0')}`, '00:00');
+    rows = db.listAppointments({ from, to });
+  } else if (tab === 'day') {
+    const dd = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(req.query.date || ''));
+    if (dd) {
+      const from = t.mytToUtcIso(`${dd[1]}-${dd[2]}-${dd[3]}`, '00:00');
+      const to = new Date(new Date(from).getTime() + 24 * 3600000).toISOString();
+      rows = db.listAppointments({ from, to });
+    } else {
+      rows = [];
+    }
   } else if (tab === 'upcoming') {
     rows = db.listAppointments({ from: new Date().toISOString(), statuses: ['CONFIRMED', 'RESCHEDULE_REQUESTED'] });
   } else {
