@@ -24,8 +24,8 @@
     "en": "Thank you {name}. Your appointment request ({service}, {date} {window}) has been received. It is NOT yet confirmed. Our staff will contact you to confirm the time."
   },
   "confirmation": {
-    "ms": "Hello from *{clinic}*\n\nTemujanji anda telah *DISAHKAN* untuk *{name}* dengan butiran berikut:\n\n*Servis:* {service}\n*Tarikh & Masa:* {date} @ {time}\n\nPeringatan sehari sebelum: {remind_before}\nPeringatan hari temujanji: {remind_day_of}\n\nUntuk ubah masa, balas *UBAH*. Untuk batal, balas *BATAL*.\n\nKind regards,\n{clinic}",
-    "en": "Hello from *{clinic}*\n\nAn appointment has been *CONFIRMED* for *{name}* with the following details:\n\n*Service:* {service}\n*Date & Time:* {date} @ {time}\n\nDay-before reminder: {remind_before}\nDay-of reminder: {remind_day_of}\n\nTo change the time, reply *UBAH*. To cancel, reply *BATAL*.\n\nKind regards,\n{clinic}"
+    "ms": "Hello from *{clinic}*\n\nTemujanji anda telah *DISAHKAN* untuk *{name}* dengan butiran berikut:\n\n*Servis:* {service}\n*Tarikh & Masa:* {date} @ {time}\n\nPeringatan sehari sebelum: {remind_before}\nPeringatan hari temujanji: {remind_day_of}\n\nUntuk ubah masa: {ubah_link}\nUntuk batal: {batal_link}\n\nKind regards,\n{clinic}",
+    "en": "Hello from *{clinic}*\n\nAn appointment has been *CONFIRMED* for *{name}* with the following details:\n\n*Service:* {service}\n*Date & Time:* {date} @ {time}\n\nDay-before reminder: {remind_before}\nDay-of reminder: {remind_day_of}\n\nTo change the time: {ubah_link}\nTo cancel: {batal_link}\n\nKind regards,\n{clinic}"
   },
   "reminder_day_before": {
     "ms": "Hello from *{clinic}*\n\n*Peringatan:* anda ada temujanji *ESOK* untuk *{name}*.\n\n*Tarikh:* {date}\n*Masa:* {time}\n*Servis:* {service}\n\nBalas *1* untuk sahkan, *2* untuk tukar masa, *3* untuk batal.\n\nKind regards,\n{clinic}",

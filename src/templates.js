@@ -7,6 +7,7 @@
 const ALLOWED_KEYS = new Set([
   'name', 'clinic', 'service', 'date', 'time', 'day', 'address',
   'window', 'remind_before', 'remind_day_of', 'booking_url', 'services',
+  'ubah_link', 'batal_link',
 ]);
 
 function render(templateStr, vars) {

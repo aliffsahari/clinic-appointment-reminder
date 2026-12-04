@@ -11,8 +11,9 @@
 <nav class="bar">
   <a href="/staff" class="active">Papan pemuka</a>
   <a href="/staff/confirm">Sahkan temujanji</a>
+  <a href="/staff/reminders">Peringatan</a>
   <a href="/staff/outbox">Peti mesej keluar</a>
-  <a href="/staff/messages">Balasan pesakit</a>
+  <a href="/staff/messages">Tukar temujanji</a>
   <a href="/api/export.csv">Export CSV</a>
   <form method="post" action="/staff/logout" style="display:inline"><input type="hidden" name="_csrf" id="logoutCsrf"><button class="secondary" style="margin:0;padding:8px 12px">Log keluar</button></form>
 </nav>
@@ -22,12 +23,6 @@
   <button id="ffBtn2" class="secondary" style="margin:0 8px;padding:6px 10px">+2 jam</button>
   <button id="ffBtn" class="secondary" style="margin:0 8px;padding:6px 10px">+24 jam</button>
   <span id="ffResult" class="muted"></span>
-</div>
-
-<div id="dueReminders" class="card" style="max-width:none;padding:14px;margin-bottom:14px;background:#fff8e1" hidden>
-  <h2 style="margin:0 0 6px">Peringatan perlu dihantar <span id="dueCount" class="pill RESCHEDULE_REQUESTED"></span></h2>
-  <p class="muted" style="margin:0 0 10px">Tekan butang WhatsApp — mesej siap terbuka. Selepas tekan Send dalam WhatsApp, tekan "Tanda dihantar". <a href="/staff/reminders">Halaman penuh</a></p>
-  <div id="dueList"></div>
 </div>
 
 <h1>Temujanji</h1>
@@ -60,6 +55,12 @@
   </tr></thead>
   <tbody id="rows"><tr><td colspan="7" class="muted">Memuatkan…</td></tr></tbody>
 </table>
+
+<div id="dueReminders" style="margin-top:22px" hidden>
+  <h2>Peringatan perlu dihantar <span id="dueCount" class="pill RESCHEDULE_REQUESTED"></span></h2>
+  <p class="muted" style="margin:0 0 8px">Tekan butang WhatsApp — mesej siap terbuka. Selepas tekan Send dalam WhatsApp, tekan "Tanda dihantar". <a href="/staff/reminders">Halaman penuh</a></p>
+  <div id="dueList"></div>
+</div>
 </main>
 
 <dialog id="editDlg" style="max-width:420px">

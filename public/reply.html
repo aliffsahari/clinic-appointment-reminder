@@ -3,27 +3,33 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Simulasi Balasan Pesakit</title>
+<title>Tukar Temujanji — Permintaan Pesakit</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<main class="card">
+<main class="card wide">
 <nav class="bar">
   <a href="/staff">Papan pemuka</a>
   <a href="/staff/confirm">Sahkan temujanji</a>
+  <a href="/staff/reminders">Peringatan perlu dihantar</a>
   <a href="/staff/outbox">Peti mesej keluar</a>
-  <a href="/staff/messages" class="active">Balasan pesakit</a>
+  <a href="/staff/messages" class="active">Tukar temujanji</a>
+  <a href="/api/export.csv">Export CSV</a>
 </nav>
-<h1>Simulasi Balasan Pesakit</h1>
-<p class="muted">Dalam mod demo/dryrun, gunakan borang ini untuk menunjukkan balasan pesakit diproses (cth. balas "2" untuk minta tukar masa, "BATAL" untuk batal, "BERHENTI" untuk opt-out).</p>
+<h1>Tukar Temujanji — Permintaan Pesakit</h1>
+<p class="muted">Temujanji bertanda RESCHEDULE_REQUESTED di bawah ada permintaan tukar masa dari pesakit (melalui pautan dalam WhatsApp). Semak catatan masa pilihan pesakit, kemudian tekan "Sahkan masa baharu" ATAU tolak.</p>
+<div id="reqList"><p class="muted">Memuatkan…</p></div>
+
+<h2 style="margin-top:26px">Simulasi balasan (demo sahaja)</h2>
+<p class="muted">Dalam mod demo/dryrun, gunakan borang ini untuk menunjukkan balasan pesakit diproses ("2"/UBAH = minta tukar, "3"/BATAL = batal, BERHENTI = opt-out).</p>
 <form id="replyForm">
-  <label>Nombor pesakit (E.164 atau 01x…) <input id="phone" required placeholder="+60123456789"></label>
+  <label>Nombor pesakit <input id="phone" required placeholder="+60123456789"></label>
   <label>Teks balasan <input id="text" required placeholder="cth. 1 / 2 / 3 / UBAH / BATAL / BERHENTI"></label>
-  <button class="primary" type="submit">Proses balasan</button>
+  <button class="secondary" type="submit">Proses balasan</button>
 </form>
 <div id="result"></div>
 </main>
 <script src="/csrf.js"></script>
-<script src="/reply.js"></script>
+<script src="/messages.js"></script>
 </body>
 </html>

@@ -45,6 +45,23 @@ const emailSender = new EmailSender(db);
 
 const app = express();
 app.set('trust proxy', 1);
+// Mark session cookies Secure in production (behind Render's TLS proxy) while
+// keeping them functional on local http. cookie-session 2.x suppresses
+// cookies entirely when its `secure` option is truthy on an insecure request,
+// so we omit the option and set the flag per-response ourselves instead.
+app.use((req, res, next) => {
+  const isHttps = req.headers['x-forwarded-proto'] === 'https' || req.secure === true;
+  const origSetHeader = res.setHeader.bind(res);
+  res.setHeader = function (name, value) {
+    if (typeof name === 'string' && name.toLowerCase() === 'set-cookie' && isHttps) {
+      // Append ; Secure to each cookie in the array
+      const vals = Array.isArray(value) ? value : [value];
+      return origSetHeader(name, vals.map((v) => (/(?:^|; )Path=\//.test(v) && !/;\s*Secure/i.test(v) ? v + '; Secure' : v)));
+    }
+    return origSetHeader(name, value);
+  };
+  next();
+});
 app.use(
   helmet({
     contentSecurityPolicy: {
@@ -67,25 +84,31 @@ app.use(
     maxAge: 8 * 3600 * 1000, // one working day
     sameSite: 'lax',
     httpOnly: true,
-    secure: CONFIG.appUrl.startsWith('https://'),
+    // NOTE: no `secure` option here — see the Secure-flag middleware above.
   })
 );
 
-// CSRF: double-submit cookie token. Applied to all state-changing POSTs.
+// CSRF: double-submit cookie token. Applied to all state-changing POSTs
+// except token-authenticated public endpoints (/api/change-request), where
+// the HMAC token in the request body is the credential and no session cookie
+// exists to abuse — CSRF is meaningless there.
 app.use((req, res, next) => {
   if (!req.session.csrf) {
     req.session.csrf = crypto.randomBytes(24).toString('hex');
   }
   // Expose the token to JS via a non-HttpOnly cookie (double-submit pattern).
   // Static pages read this cookie and echo it in the x-csrf-token header.
+  // Secure is tied to the actual request protocol (trust proxy is on), so
+  // local http testing works while production https stays protected.
   res.cookie('clinic.csrf', req.session.csrf, {
     sameSite: 'lax',
     httpOnly: false,
-    secure: CONFIG.appUrl.startsWith('https://'),
+    secure: req.secure,
   });
   res.locals.csrf = req.session.csrf;
   const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
   if (safeMethods.has(req.method)) return next();
+  if (req.path === '/api/change-request') return next();
   const token = req.body?._csrf || req.get('x-csrf-token');
   if (token && token === req.session.csrf) return next();
   res.status(403).send('CSRF token missing or invalid');
@@ -197,6 +220,10 @@ app.get('/staff', requireStaff, (req, res) => {
 
 app.get('/staff/confirm', requireStaff, (req, res) => {
   sendNoCache(res, path.join(ROOT, 'public', 'confirm.html'));
+});
+
+app.get('/change', (req, res) => {
+  res.sendFile(path.join(ROOT, 'public', 'change.html'));
 });
 
 app.get('/staff/outbox', requireStaff, (req, res) => {
@@ -361,15 +388,82 @@ api.post('/confirm', async (req, res) => {
   });
   const appt = db.getAppointment(id);
   const { time: hm } = t.utcIsoToMyt(appt.starts_at);
+  const changeBase = CONFIG.appUrl + '/change?appt=' + id + '&t=' + appointmentToken(id);
   const msg = render(messages.confirmation.ms, {
     name: appt.name, service: appt.service, clinic: CONFIG.clinicName,
     day: null, date: t.formatMytDate(appt.starts_at, 'ms'), time: hm,
     remind_before: appt.remind_day_before ? 'Ya' : 'Tidak',
     remind_day_of: appt.remind_day_of ? 'Ya' : 'Tidak',
+    ubah_link: changeBase + '&action=ubah',
+    batal_link: changeBase + '&action=batal',
   });
   // Confirmation is always offered as a wa.me link (works in every mode;
   // staff press send in their normal WhatsApp).
   res.json({ ok: true, id, phone: phone.masked, wa: waMeLink(appt.phone, msg) });
+});
+
+// ---------- patient self-service change links ----------
+// A per-appointment token lets the patient's own link view/act on that
+// appointment only. Token = HMAC(appSecret, apptId) — no DB storage needed
+// and links stay valid; cancel/UBAH via link is exactly what the patient
+// was told they could do when they consented.
+function appointmentToken(id) {
+  return crypto.createHmac('sha256', CONFIG.sessionSecret).update('appt-change:' + id).digest('hex').slice(0, 32);
+}
+
+function validToken(id, token) {
+  const expected = appointmentToken(id);
+  const a = Buffer.from(expected);
+  const b = Buffer.from(String(token || ''));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// Public patient endpoints (NOT behind staff auth): the token in the URL is
+// the authentication — it authorises action on exactly one appointment.
+app.get('/api/change-lookup', async (req, res) => {
+  const id = Number(req.query.appt);
+  const token = String(req.query.t || '');
+  if (!id || !validToken(id, token)) return res.json({ ok: false });
+  const appt = db.getAppointment(id);
+  if (!appt) return res.json({ ok: false });
+  return res.json({
+    ok: true,
+    appointment_id: appt.id,
+    service: appt.service,
+    starts_at: appt.starts_at,
+    status: appt.status,
+  });
+});
+
+app.post('/api/change-request', async (req, res) => {
+  const b = req.body || {};
+  const id = Number(b.appt);
+  const token = String(b.t || '');
+  if (!id || !validToken(id, token)) return res.status(403).json({ ok: false, error: 'pautan tidak sah' });
+  const appt = db.getAppointment(id);
+  if (!appt) return res.status(404).json({ ok: false, error: 'not_found' });
+
+  if (b.cancel === true) {
+    db.updateAppointmentFields(appt.id, { status: 'CANCELLED' });
+    db.logMessage({ appointment_id: appt.id, patient_id: appt.patient_id, template: 'cancel_ack', direction: 'in', mode: 'patient_link', status: 'cancelled_by_patient' });
+    return res.json({ ok: true, cancelled: true });
+  }
+
+  const startsAt = t.mytToUtcIso(String(b.date || ''), String(b.time || ''));
+  if (!startsAt) return res.status(400).json({ ok: false, error: 'Tarikh/masa tidak sah' });
+  if (new Date(startsAt).getTime() <= Date.now()) {
+    return res.status(400).json({ ok: false, error: 'Pilih masa yang akan datang.' });
+  }
+  const overlap = db.hasOverlap(startsAt, appt.id);
+  // Patient preference does NOT auto-reschedule: staff must confirm it.
+  // Store the request on the appointment as RESCHEDULE_REQUESTED + notes.
+  const note = `Pesakit minta tukar ke ${b.date} ${b.time}${overlap ? ' (BERTINDIH)' : ''}`;
+  db.updateAppointmentFields(appt.id, {
+    status: 'RESCHEDULE_REQUESTED',
+    notes: note.slice(0, 200),
+  });
+  db.logMessage({ appointment_id: appt.id, patient_id: appt.patient_id, template: 'reschedule_ack', direction: 'in', mode: 'patient_link', status: 'requested:' + b.date + ' ' + b.time });
+  res.json({ ok: true, overlap: !!overlap });
 });
 
 // ---------- replies (simulated in dryrun; webhook later for cloudapi) ----------
