@@ -80,3 +80,53 @@ test('email sender: SMTP failure is logged, not thrown', async () => {
   assert.strictEqual(r.error, 'connection refused');
   assert.strictEqual(db.log[0].status, 'error');
 });
+
+test('email sender: Brevo API path sends via HTTPS with mocked fetch', async () => {
+  const db = fakeDb();
+  const calls = [];
+  const sender = new EmailSender(db, {
+    BREVO_API_KEY: 'xkeysib-test',
+    SMTP_FROM: 'clinic@test',
+    __testFetch: async (url, opts) => {
+      calls.push({ url, opts });
+      return { ok: true, json: async () => ({ messageId: 'brevo-1' }) };
+    },
+  });
+  assert.strictEqual(sender.mode, 'brevo');
+  const r = await sender.send({ patientId: 3, to: 'p@x.com', subject: 'Peringatan', text: 'Hello' });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.mode, 'brevo');
+  assert.strictEqual(calls.length, 1);
+  assert.ok(calls[0].url.includes('api.brevo.com'));
+  assert.strictEqual(calls[0].opts.headers['api-key'], 'xkeysib-test');
+  const body = JSON.parse(calls[0].opts.body);
+  assert.strictEqual(body.to[0].email, 'p@x.com');
+  assert.strictEqual(body.subject, 'Peringatan');
+  assert.strictEqual(body.textContent, 'Hello');
+  assert.strictEqual(db.log[0].status, 'sent');
+  assert.strictEqual(db.log[0].mode, 'brevo');
+});
+
+test('email sender: Brevo API failure is logged with HTTP status', async () => {
+  const db = fakeDb();
+  const sender = new EmailSender(db, {
+    BREVO_API_KEY: 'xkeysib-bad',
+    __testFetch: async () => ({ ok: false, status: 401, json: async () => ({ message: 'invalid key' }) }),
+  });
+  const r = await sender.send({ patientId: 1, to: 'a@b.com', subject: 'S', text: 'x' });
+  assert.strictEqual(r.ok, false);
+  assert.ok(r.error.includes('401'));
+  assert.strictEqual(db.log[0].status, 'error');
+});
+
+test('email sender: Brevo takes precedence over SMTP when both configured', async () => {
+  const db = fakeDb();
+  const sender = new EmailSender(db, {
+    BREVO_API_KEY: 'xkeysib-both',
+    SMTP_HOST: 'smtp.test', SMTP_USER: 'u', SMTP_PASS: 'p',
+    __testFetch: async () => ({ ok: true, json: async () => ({}) }),
+  });
+  assert.strictEqual(sender.mode, 'brevo');
+  const r = await sender.send({ patientId: 1, to: 'a@b.com', subject: 'S', text: 'x' });
+  assert.strictEqual(r.mode, 'brevo');
+});

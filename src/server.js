@@ -154,7 +154,7 @@ app.use(express.static(path.join(ROOT, 'public'), {
 app.get('/', (req, res) => res.redirect('/book'));
 
 app.get('/health', (req, res) => {
-  res.json({ ok: true, mode: sender.mode, demo: CONFIG.demoMode, email: emailSender.configured ? 'smtp' : 'logged', time: new Date().toISOString() });
+  res.json({ ok: true, mode: sender.mode, demo: CONFIG.demoMode, email: emailSender.configured ? emailSender.mode : 'logged', time: new Date().toISOString() });
 });
 
 app.get('/book', (req, res) => {
