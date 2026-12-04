@@ -10,7 +10,7 @@ class EmailSender {
   constructor(db, env = process.env) {
     this.db = db;
     this.host = env.SMTP_HOST || '';
-    this.port = Number(env.SMTP_PORT || 587);
+    this.port = Number(env.SMTP_PORT || 465);
     this.user = env.SMTP_USER || '';
     this.pass = env.SMTP_PASS || '';
     this.from = env.SMTP_FROM || this.user || 'clinic-reminder@localhost';
@@ -24,7 +24,10 @@ class EmailSender {
       this._transport = nodemailer.createTransport({
         host: this.host,
         port: this.port,
+        // Port 465 uses implicit TLS; other ports use STARTTLS. Render
+        // blocks outbound port 587, so 465 is the default there.
         secure: this.port === 465,
+        connectionTimeout: 20000,
         auth: { user: this.user, pass: this.pass },
       });
     }
