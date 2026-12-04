@@ -25,6 +25,7 @@ function computeDueReminders(appointment, opts) {
     name: appointment.name,
     clinic: opts.clinicName,
     address: opts.clinicAddress,
+    service: appointment.service,
     date: t.formatMytDate(appointment.starts_at, opts.lang || 'ms'),
     time,
     day: null,
