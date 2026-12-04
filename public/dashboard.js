@@ -227,6 +227,39 @@
     }
   });
 
+  // ---------- due-reminder strip on the dashboard (click mode) ----------
+  function loadDueReminders() {
+    fetch('/api/reminders/pending').then(function (r) { return r.json(); }).then(function (j) {
+      var box = document.getElementById('dueReminders');
+      var listEl = document.getElementById('dueList');
+      var countEl = document.getElementById('dueCount');
+      var rows = j.rows || [];
+      if (!rows.length) { box.hidden = true; return; }
+      box.hidden = false;
+      countEl.textContent = rows.length;
+      listEl.innerHTML = rows.map(function (r) {
+        return '<div class="due-row">' +
+          '<span><strong>' + escapeHtml(r.patient) + '</strong> <span class="muted">(' + r.phone_masked + ')</span> — ' +
+          (r.kind === 'day_before' ? 'sehari sebelum' : 'hari temujanji') + '</span>' +
+          '<span class="due-actions">' +
+          '<a class="button primary" style="margin:0;padding:6px 12px" href="' + r.wa + '" target="_blank" rel="noopener">Buka WhatsApp</a>' +
+          '<button data-id="' + r.appointment_id + '" data-kind="' + r.kind + '" class="due-sent secondary" style="margin:0;padding:6px 12px">Tanda dihantar</button>' +
+          '</span></div>';
+      }).join('');
+    }).catch(function () { /* dashboard still loads without it */ });
+  }
+
+  document.getElementById('dueList').addEventListener('click', function (e) {
+    var btn = e.target.closest('button.due-sent');
+    if (!btn) return;
+    btn.disabled = true;
+    fetch('/api/reminders/' + btn.dataset.id + '/' + btn.dataset.kind + '/sent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-csrf-token': window.csrfToken() },
+      body: '{}',
+    }).then(function () { loadDueReminders(); });
+  });
+
   // demo strip: fast-forward with different steps; smaller steps land inside
   // reminder windows, 24h may overshoot tomorrow's appointments (honest UX).
   fetch('/health').then(function (r) { return r.json(); }).then(function (h) {
@@ -254,4 +287,5 @@
 
   load();
   loadCalendar();
+  loadDueReminders();
 })();

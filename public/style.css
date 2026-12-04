@@ -93,6 +93,15 @@ td.cal-today .cal-num { color: var(--accent-dark); }
   table.calendar td.cal-day { height: 54px; }
   .cal-evt { font-size: .62rem; }
 }
+
+/* due-reminder strip on dashboard */
+.due-row {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: 10px; flex-wrap: wrap;
+  background: #fff; border: 1px solid #f0e0b0; border-radius: 8px;
+  padding: 8px 12px; margin-top: 8px;
+}
+.due-actions { display: flex; gap: 8px; }
 @media (max-width: 640px) {
   .card { padding: 16px; }
   table { font-size: .85rem; }
