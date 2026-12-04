@@ -24,16 +24,16 @@
     "en": "Thank you {name}. Your appointment request ({service}, {date} {window}) has been received. It is NOT yet confirmed. Our staff will contact you to confirm the time."
   },
   "confirmation": {
-    "ms": "Salam {name}. Temujanji anda telah DISAHKAN:\n\nServis: {service}\nHari: {day}\nTarikh: {date}\nMasa: {time}\n\nPeringatan sehari sebelum: {remind_before}\nPeringatan hari temujanji: {remind_day_of}\n\nUntuk ubah masa, balas UBAH. Untuk batal, balas BATAL.",
-    "en": "Hello {name}. Your appointment is CONFIRMED:\n\nService: {service}\nDay: {day}\nDate: {date}\nTime: {time}\n\nDay-before reminder: {remind_before}\nDay-of reminder: {remind_day_of}\n\nTo change the time, reply UBAH. To cancel, reply BATAL."
+    "ms": "Hello from *{clinic}*\n\nTemujanji anda telah *DISAHKAN* untuk *{name}* dengan butiran berikut:\n\n*Servis:* {service}\n*Tarikh & Masa:* {date} @ {time}\n\nPeringatan sehari sebelum: {remind_before}\nPeringatan hari temujanji: {remind_day_of}\n\nUntuk ubah masa, balas *UBAH*. Untuk batal, balas *BATAL*.\n\nKind regards,\n{clinic}",
+    "en": "Hello from *{clinic}*\n\nAn appointment has been *CONFIRMED* for *{name}* with the following details:\n\n*Service:* {service}\n*Date & Time:* {date} @ {time}\n\nDay-before reminder: {remind_before}\nDay-of reminder: {remind_day_of}\n\nTo change the time, reply *UBAH*. To cancel, reply *BATAL*.\n\nKind regards,\n{clinic}"
   },
   "reminder_day_before": {
-    "ms": "Salam {name}. Peringatan: anda ada temujanji di {clinic} esok, {date}, jam {time}. Balas 1 untuk sahkan, 2 untuk tukar masa, 3 untuk batal.",
-    "en": "Hello {name}. Reminder: you have an appointment at {clinic} tomorrow, {date}, at {time}. Reply 1 to confirm, 2 to change the time, 3 to cancel."
+    "ms": "Hello from *{clinic}*\n\n*Peringatan:* anda ada temujanji *ESOK* untuk *{name}*.\n\n*Tarikh:* {date}\n*Masa:* {time}\n*Servis:* {service}\n\nBalas *1* untuk sahkan, *2* untuk tukar masa, *3* untuk batal.\n\nKind regards,\n{clinic}",
+    "en": "Hello from *{clinic}*\n\n*Reminder:* you have an appointment *TOMORROW* for *{name}*.\n\n*Date:* {date}\n*Time:* {time}\n*Service:* {service}\n\nReply *1* to confirm, *2* to change the time, *3* to cancel.\n\nKind regards,\n{clinic}"
   },
   "reminder_day_of": {
-    "ms": "Salam {name}. Peringatan: temujanji anda hari ini jam {time} di {clinic}, {address}. Jumpa nanti.",
-    "en": "Hello {name}. Reminder: your appointment is today at {time} at {clinic}, {address}. See you soon."
+    "ms": "Hello from *{clinic}*\n\n*Peringatan:* temujanji *{name}* adalah *HARI INI*.\n\n*Masa:* {time}\n*Servis:* {service}\n*Lokasi:* {address}\n\nJumpa nanti!\n\nKind regards,\n{clinic}",
+    "en": "Hello from *{clinic}*\n\n*Reminder:* the appointment for *{name}* is *TODAY*.\n\n*Time:* {time}\n*Service:* {service}\n*Location:* {address}\n\nSee you soon!\n\nKind regards,\n{clinic}"
   },
   "reschedule_ack": {
     "ms": "Baik {name}, permintaan ubah masa anda telah dicatat. Staf kami akan hubungi anda untuk tetapkan masa baharu.",
