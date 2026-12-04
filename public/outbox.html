@@ -11,14 +11,15 @@
 <nav class="bar">
   <a href="/staff">Papan pemuka</a>
   <a href="/staff/confirm">Sahkan temujanji</a>
+  <a href="/staff/reminders">Peringatan perlu dihantar</a>
   <a href="/staff/outbox" class="active">Peti mesej keluar</a>
   <a href="/staff/messages">Tukar temujanji</a>
   <a href="/api/export.csv">Export CSV</a>
 </nav>
 <h1>Peti Mesej Keluar (Outbox)</h1>
-<p class="muted">Setiap percubaan menghantar direkod di sini. Dalam mod dryrun tiada mesej sebenar dihantar.</p>
+<p class="muted">Setiap percubaan menghantar direkod di sini — WhatsApp dan emel. Emel dihantar secara automatik oleh sistem; WhatsApp dalam mod click menunggu staf tekan butang.</p>
 <table>
-  <thead><tr><th>Masa</th><th>Templat</th><th>Arah</th><th>Mod</th><th>Status</th><th>Nombor</th></tr></thead>
+  <thead><tr><th>Masa</th><th>Templat</th><th>Arah</th><th>Mod</th><th>Status</th><th>Nombor/Emel</th></tr></thead>
   <tbody id="rows"><tr><td colspan="6" class="muted">Memuatkan…</td></tr></tbody>
 </table>
 </main>

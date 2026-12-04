@@ -209,7 +209,7 @@ class SqliteDb {
   listMessageLog(limit = 200) {
     return this.db
       .prepare(
-        `SELECT m.*, p.name, p.phone FROM message_log m
+        `SELECT m.*, p.name, p.phone, p.email AS patient_email FROM message_log m
          LEFT JOIN patients p ON p.id = m.patient_id
          ORDER BY m.created_at DESC LIMIT ?`
       )
@@ -387,7 +387,7 @@ class PostgresDb {
 
   async listMessageLog(limit = 200) {
     const r = await this.#q(
-      `SELECT m.*, p.name, p.phone FROM message_log m
+      `SELECT m.*, p.name, p.phone, p.email AS patient_email FROM message_log m
        LEFT JOIN patients p ON p.id = m.patient_id
        ORDER BY m.created_at DESC LIMIT $1`, [limit]);
     return r.rows;
