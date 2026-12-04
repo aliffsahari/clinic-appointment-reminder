@@ -21,7 +21,10 @@
         var d = String(m.phone || '').replace('+60', '');
         dest = d ? '+60 ' + d.slice(0, 2) + '***' + d.slice(-3) : '';
       }
-      return '<tr><td>' + new Date(m.created_at).toISOString().slice(0, 16).replace('T', ' ') + '</td><td>' +
+      // Render in Malaysia time (+8), matching the rest of the app.
+      var myt = new Date(new Date(m.created_at).getTime() + 8 * 3600000);
+      var when = myt.toISOString().slice(0, 16).replace('T', ' ');
+      return '<tr><td>' + when + '</td><td>' +
         escapeHtml(m.template) + '</td><td>' + (m.direction === 'in' ? 'masuk' : 'keluar') + '</td><td>' +
         m.mode + '</td><td>' + m.status + (m.error ? ' — ' + m.error : '') + '</td><td>' + escapeHtml(dest) + '</td></tr>';
     }).join('');
