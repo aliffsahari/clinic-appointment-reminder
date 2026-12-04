@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ms">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Peringatan Perlu Dihantar</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="card wide">
+<nav class="bar">
+  <a href="/staff">Papan pemuka</a>
+  <a href="/staff/confirm">Sahkan temujanji</a>
+  <a href="/staff/reminders" class="active">Peringatan perlu dihantar</a>
+  <a href="/staff/outbox">Peti mesej keluar</a>
+  <a href="/staff/messages">Balasan pesakit</a>
+  <a href="/api/export.csv">Export CSV</a>
+</nav>
+<h1>Peringatan Perlu Dihantar</h1>
+<p class="muted">Senarai peringatan yang sudah sampai masanya. Tekan butang WhatsApp — mesej siap ditulis akan terbuka. Selepas tekan Send dalam WhatsApp, tekan "Tanda sudah dihantar" di sini.</p>
+<div id="list"><p class="muted">Memuatkan…</p></div>
+</main>
+<script src="/csrf.js"></script>
+<script src="/reminders.js"></script>
+</body>
+</html>

@@ -198,7 +198,11 @@ app.get('/staff/confirm', requireStaff, (req, res) => {
 });
 
 app.get('/staff/outbox', requireStaff, (req, res) => {
-  sendNoCache(res, path.join(ROOT, 'public', 'outbox.html'));
+  res.sendFile(path.join(ROOT, 'public', 'outbox.html'));
+});
+
+app.get('/staff/reminders', requireStaff, (req, res) => {
+  sendNoCache(res, path.join(ROOT, 'public', 'reminders.html'));
 });
 
 app.get('/staff/messages', requireStaff, (req, res) => {
@@ -398,6 +402,56 @@ api.post('/replies/simulate', async (req, res) => {
   }
   db.logMessage({ appointment_id: appt.id, patient_id: appt.patient_id, template: intent + '_ack', mode: sender.mode, status: 'logged' });
   res.json({ ok: true, intent, matched: true, appointmentId: appt.id, status: intent === 'confirm' ? 'CONFIRMED' : intent === 'reschedule' ? 'RESCHEDULE_REQUESTED' : 'CANCELLED' });
+});
+
+api.get('/reminders/pending', async (req, res) => {
+  // "To remind" list for click mode: appointments whose reminders are due now,
+  // with the exact message and a wa.me link. Sending happens when staff tap
+  // the button and press Send in their own WhatsApp, then mark it sent here.
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const candidates = db.listCandidates(nowIso);
+  const out = [];
+  for (const appt of candidates) {
+    if (new Date(appt.starts_at).getTime() <= nowMs) continue; // overdue guard
+    const dues = require('./reminders').computeDueReminders(appt, {
+      nowMs,
+      clinicName: CONFIG.clinicName,
+      clinicAddress: CONFIG.clinicAddress,
+      templates: messages,
+      dayBeforeClockTime: CONFIG.dayBeforeClockTime,
+      dayOfHoursBefore: CONFIG.dayOfHoursBefore,
+      lang: 'ms',
+    });
+    for (const d of dues) {
+      out.push({
+        appointment_id: appt.id,
+        kind: d.kind,
+        patient: appt.name,
+        phone_masked: normalisePhone(appt.phone).masked,
+        message: d.message,
+        wa: waMeLink(appt.phone, d.message),
+      });
+    }
+  }
+  res.json({ rows: out });
+});
+
+api.post('/reminders/:id/:kind/sent', async (req, res) => {
+  const appt = db.getAppointment(Number(req.params.id));
+  if (!appt) return res.status(404).json({ error: 'not_found' });
+  const kind = String(req.params.kind);
+  if (!['day_before', 'day_of'].includes(kind)) return res.status(400).json({ error: 'bad_kind' });
+  if (db.reminderSentAt(appt, kind)) return res.json({ ok: true, already: true });
+  db.markReminderSent(appt.id, kind);
+  db.logMessage({
+    appointment_id: appt.id,
+    patient_id: appt.patient_id,
+    template: kind === 'day_before' ? 'reminder_day_before' : 'reminder_day_of',
+    mode: 'click',
+    status: 'sent_via_click',
+  });
+  res.json({ ok: true });
 });
 
 api.get('/messages', async (req, res) => {
