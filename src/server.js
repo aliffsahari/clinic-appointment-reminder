@@ -581,6 +581,7 @@ api.post('/scheduler/run-now', async (req, res) => {
     dayBeforeClockTime: CONFIG.dayBeforeClockTime,
     dayOfHoursBefore: CONFIG.dayOfHoursBefore,
     lang: 'ms',
+    emailSender,
   });
   res.json({ ok: true, ...result });
 });
@@ -601,6 +602,7 @@ api.post('/demo/fast-forward', async (req, res) => {
     dayBeforeClockTime: CONFIG.dayBeforeClockTime,
     dayOfHoursBefore: CONFIG.dayOfHoursBefore,
     lang: 'ms',
+    emailSender,
   });
   res.json({ ok: true, fastForwardedHours: hours, ...result });
 });
