@@ -149,7 +149,7 @@ class SqliteDb {
   listCandidates(nowIso) {
     return this.db
       .prepare(
-        `SELECT a.*, p.name, p.phone, p.opted_out, p.whatsapp_consent
+        `SELECT a.*, p.name, p.phone, p.email, p.opted_out, p.whatsapp_consent
          FROM appointments a JOIN patients p ON p.id = a.patient_id
          WHERE a.status = 'CONFIRMED'
            AND p.opted_out = 0
@@ -334,7 +334,7 @@ class PostgresDb {
 
   async listCandidates(nowIso) {
     const r = await this.#q(
-      `SELECT a.*, p.name, p.phone, p.opted_out, p.whatsapp_consent
+      `SELECT a.*, p.name, p.phone, p.email, p.opted_out, p.whatsapp_consent
        FROM appointments a JOIN patients p ON p.id = a.patient_id
        WHERE a.status = 'CONFIRMED' AND p.opted_out = FALSE AND p.whatsapp_consent = TRUE
          AND a.starts_at > $1 AND (a.remind_day_before = TRUE OR a.remind_day_of = TRUE)`,
