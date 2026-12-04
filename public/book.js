@@ -58,12 +58,12 @@
     };
     if (!f.name || !f.phone || !f.date) return;
     var msg = buildMessage(f);
+    // Staff link rides in the URL fragment (#data=...): it is part of the
+    // WhatsApp message text, but URL fragments are never sent to any server.
+    // Staff taps it from WhatsApp Web/desktop and the confirm form prefills.
     var staffLink = CFG.appUrl + '/staff/confirm#data=' + b64url(f);
-    var full = msg + '\n\n(Link rujukan staf akan dihantar melalui sistem kami)';
+    var full = msg + '\n\n—\nRujukan staf (jangan balas baris ini):\n' + staffLink;
     var wa = 'https://wa.me/' + CFG.clinicPhone + '?text=' + encodeURIComponent(full);
-    // The staff link is carried in the fragment of the page the staff opens
-    // from the WhatsApp Web companion (desktop) or copied by staff. To keep
-    // the patient message clean we do NOT include the staff link in it.
     try { sessionStorage.setItem('lastBooking', staffLink); } catch (err) {}
     document.getElementById('done').hidden = false;
     var a = document.getElementById('waLink');

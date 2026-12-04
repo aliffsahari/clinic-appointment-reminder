@@ -15,7 +15,9 @@
     });
   });
 
-  // Prefill from fragment
+  // Prefill from fragment (staff tapped the link inside the patient's
+  // WhatsApp message) or from sessionStorage fallback set by /book.
+  var prefilled = false;
   if (location.hash.startsWith('#data=')) {
     try {
       var b64 = location.hash.slice(6).replace(/-/g, '+').replace(/_/g, '/');
@@ -32,8 +34,19 @@
       document.getElementById('cRemindBefore').checked = !!data.remindDayBefore;
       document.getElementById('cRemindDayOf').checked = !!data.remindDayOf;
       document.getElementById('cConsent').checked = !!data.consent;
+      prefilled = true;
     } catch (e) { /* bad payload — staff enters manually */ }
-  } else {
+  }
+  if (!prefilled) {
+    try {
+      var last = sessionStorage.getItem('lastBooking');
+      if (last && last.startsWith(location.origin + '/staff/confirm#data=')) {
+        location.replace(last); // same prefill path, keeps history clean
+        return;
+      }
+    } catch (e2) { /* storage unavailable */ }
+  }
+  if (!prefilled) {
     // Manual entry default: today, next quarter-hour
     var now = new Date(Date.now() + 8 * 3600000);
     var mins = Math.ceil(now.getUTCMinutes() / 15) * 15;
