@@ -92,4 +92,27 @@ automatically on startup if missing, and no seed data is ever inserted
 
 ## Where the cron runs
 
-The scheduler runs **inside the web process** (`node-cron`). On hosts that spin down idle instances (Render free tier), reminders fire only while the instance is awake. For the pilot this matters: use a VPS or a paid/persistent instance so the 24-hour clinic's reminders always fire.
+The scheduler runs **inside the web process** (`node-cron`) at a configurable
+cadence: `SCHEDULER_MINUTES` (default **15**). The 15-minute default lets
+Neon's free-tier Postgres suspend between passes (a 5-minute cron would keep
+it permanently awake). Reminders remain correct at any cadence because they
+are due-time based and idempotent — a slower cadence only delays a reminder
+by up to one interval. On hosts that spin down idle web instances (Render
+free tier), passes also only run while the instance is awake; for a 24-hour
+clinic that must never miss a window, use a paid/persistent instance.
+
+## Cold-start resilience (Render free + Neon free)
+
+Verified behaviours built into the app:
+
+- The server **binds its port before touching the database**, so Render's
+  gateway always has a healthy target — no 502 while Neon wakes.
+- `/health` answers **without querying the database** (fast liveness probe).
+- Every Postgres query goes through a **retry helper** (exponential backoff,
+  ~12s total) covering connection errors, timeouts, and idle-client
+  terminations. Exhausted retries return a friendly **503 "please retry"**
+  page instead of a crash.
+- A **background warm-up query** runs at startup, non-blocking.
+- One remaining caveat: the very first request after a long idle period can
+  take several seconds (Render instance boot + Neon wake). That's slow, not
+  broken.

@@ -249,39 +249,69 @@ class PostgresDb {
     const { Pool } = require('pg');
     // Neon free tier suspends idle compute; the first connection after a
     // pause can take several seconds (or hiccup). Tune the pool for that:
-    // generous connection timeout, statement timeout guard, and keep-alive
-    // pings via an idle timeout just under Neon's 5-minute suspend window.
+    // generous connection timeout (fits inside the ~12s retry budget),
+    // statement timeout guard, and keep-alive pings via an idle timeout just
+    // under Neon's 5-minute suspend window.
     this.pool = new Pool({
       connectionString: databaseUrl,
-      connectionTimeoutMillis: 30000,
+      connectionTimeoutMillis: 10000,
       idleTimeoutMillis: 240000,
       max: 5,
       statement_timeout: 15000,
+    });
+    // Idle clients can be severed server-side (Neon suspend); make the pool
+    // drop them instead of handing broken clients to queries.
+    this.pool.on('error', (e) => {
+      console.warn('[db] idle client error:', e.message);
     });
     // Retry schema init a few times: on a cold Neon the very first query can
     // fail while compute wakes up. The server must not crash-loop on that.
     this.ready = this._initWithRetry();
   }
 
-  // Runtime query wrapper: retried on connection-class errors so a waking
-  // Neon turns into a slow request instead of a 502. Detects the pg error
-  // names that indicate the connection dropped/cold-started.
+  // Runtime query wrapper: retried on connection-class errors with
+  // exponential backoff (~12s total) so a waking Neon turns into a slow
+  // request instead of a 502. Handles idle-client errors too.
   async #q(text, params = []) {
-    await this.ready;
+    await this.ready.catch?.(() => {}); // init failure: queries still try
     const RETRYABLE = new Set([
       'ECONNREFUSED', 'ETIMEDOUT', 'ECONNRESET', 'EPIPE', 'ENOTFOUND',
       'ConnectionTerminated', 'ConnectionError', 'TimeoutError',
     ]);
-    const MAX = 4;
-    for (let attempt = 1; attempt <= MAX; attempt++) {
+    const DELAYS = [1000, 2000, 4000, 5000]; // ~12s total with query time
+    for (let attempt = 0; attempt <= DELAYS.length; attempt++) {
       try {
         return await this.pool.query(text, params);
       } catch (e) {
         const retryable = RETRYABLE.has(e.code) || RETRYABLE.has(e.constructor?.name) ||
-          /connection|terminated|timeout|ECONN/i.test(e.message || '');
-        if (!retryable || attempt === MAX) throw e;
-        console.warn(`[db] query retry ${attempt}/${MAX - 1}: ${e.message}`);
-        await new Promise((r) => setTimeout(r, 1500 * attempt));
+          /connection|terminated|timeout|ECONN|idle client/i.test(e.message || '');
+        if (!retryable || attempt === DELAYS.length) throw e;
+        console.warn(`[db] query retry ${attempt + 1}/${DELAYS.length}: ${(e.message || '').slice(0, 80)}`);
+        await new Promise((r) => setTimeout(r, DELAYS[attempt]));
+      }
+    }
+  }
+
+  // Exposed for unit tests: is this error connection-class (retryable)?
+  _isRetryableError(e) {
+    const RETRYABLE = new Set([
+      'ECONNREFUSED', 'ETIMEDOUT', 'ECONNRESET', 'EPIPE', 'ENOTFOUND',
+      'ConnectionTerminated', 'ConnectionError', 'TimeoutError',
+    ]);
+    return RETRYABLE.has(e.code) || RETRYABLE.has(e.constructor?.name) ||
+      /connection|terminated|timeout|ECONN|idle client/i.test(e.message || '');
+  }
+
+  // Exposed for unit tests: run a function through the retry policy with
+  // injectable sleep; verifies recovery after simulated failures.
+  async _withRetry(fn, sleep = (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5)))) {
+    const DELAYS = [1000, 2000, 4000, 5000];
+    for (let attempt = 0; attempt <= DELAYS.length; attempt++) {
+      try {
+        return await fn();
+      } catch (e) {
+        if (!this._isRetryableError(e) || attempt === DELAYS.length) throw e;
+        await sleep(DELAYS[attempt]);
       }
     }
   }

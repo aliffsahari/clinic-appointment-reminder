@@ -120,10 +120,17 @@ async function runPass(db, sender, opts) {
 
 function startScheduler(db, sender, opts) {
   const cron = require('node-cron');
-  const every5 = cron.schedule('*/5 * * * *', () => {
+  // Interval configurable via SCHEDULER_MINUTES. Default 15 so Neon free
+  // tier can suspend between runs (a 5-min cron would keep it always-on).
+  // Correctness is unaffected: reminders are due-time based and idempotent,
+  // so a 15-min cadence just means dues fire within 15 min of their time.
+  const minutes = Math.max(1, Math.min(59, Number(process.env.SCHEDULER_MINUTES || 15)));
+  const expr = `*/${minutes} * * * *`;
+  const task = cron.schedule(expr, () => {
     runPass(db, sender, opts).catch((e) => console.error('[scheduler] pass failed:', e.message));
   });
-  return every5;
+  console.log(`[scheduler] running every ${minutes} min (SCHEDULER_MINUTES)`);
+  return task;
 }
 
 module.exports = { computeDueReminders, runPass, startScheduler };

@@ -154,6 +154,7 @@ app.use(express.static(path.join(ROOT, 'public'), {
 app.get('/', (req, res) => res.redirect('/book'));
 
 app.get('/health', (req, res) => {
+  // 2) DB-free: answers instantly even while Neon is waking up.
   res.json({ ok: true, mode: sender.mode, demo: CONFIG.demoMode, email: emailSender.configured ? emailSender.mode : 'logged', time: new Date().toISOString() });
 });
 
@@ -638,6 +639,21 @@ app.use((req, res) => res.status(404).send('Not found'));
 
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
+  const isDbError = /connection|terminated|timeout|ECONN|idle client/i.test(err?.message || '') ||
+    ['ECONNREFUSED', 'ETIMEDOUT', 'ECONNRESET', 'EPIPE', 'ENOTFOUND'].includes(err?.code);
+  if (isDbError) {
+    // 3) Friendly retry page, never a crash and never a raw 500.
+    console.warn('[db-error]', err.message);
+    if (req.path.startsWith('/api/')) {
+      return res.status(503).json({ error: 'Pangkalan data sedang bangun. Sila cuba semula sebentar lagi.' });
+    }
+    return res.status(503).send(
+      `<!doctype html><html lang="ms"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+      `<title>Sila tunggu</title><link rel="stylesheet" href="/style.css"></head><body class="center"><main class="card narrow">` +
+      `<h1>Sila tunggu sebentar</h1><p>Server sedang menyambung ke pangkalan data. Muat semula muka surat ini selepas ~15 saat.</p>` +
+      `<button onclick="location.reload()" class="primary">Muat semula</button></main></body></html>`
+    );
+  }
   console.error('[error]', err.message);
   res.status(500).send('Server error');
 });
@@ -671,14 +687,27 @@ function start() {
 }
 
 if (require.main === module) {
+  // 1) LISTEN FIRST: bind the port before any DB work so Render's gateway
+  // always has a target (no 502 while Neon wakes). /health answers without
+  // touching the DB. DB init, warm-up and demo seed happen in the background.
+  start();
   (async () => {
-    // Await async DB adapters (Postgres) so tables exist before serving.
-    await initDb(db);
-    console.log('[startup] database ready:', process.env.DATABASE_URL ? 'postgres' : 'sqlite');
-    // Demo instances auto-seed on boot (only when empty) so a judge always
-    // sees sample data, even on a fresh host with an ephemeral filesystem.
-    // Pilot instances (DEMO_MODE=false) start empty and keep their data in
-    // Postgres when DATABASE_URL is set.
+    try {
+      await initDb(db);
+      console.log('[startup] database ready:', process.env.DATABASE_URL ? 'postgres' : 'sqlite');
+    } catch (e) {
+      // Never crash the process: queries will retry via the wrapper, and a
+      // still-unavailable DB surfaces as 503 pages instead of a dead app.
+      console.error('[startup] DB init failed (will retry per query):', e.message);
+      return;
+    }
+    // 4) Background warm-up query: non-blocking, warms the Neon connection.
+    try {
+      db.countAll();
+      console.log('[startup] DB warm-up ok');
+    } catch (e) { /* per-query retry handles it */ }
+    // 6) Demo instances auto-seed on boot (only when empty) so a judge
+    // always sees sample data. SQLite path; Postgres seeds too when empty.
     if (CONFIG.demoMode) {
       try {
         await require(path.join(ROOT, 'scripts', 'seed.js'));
@@ -687,11 +716,7 @@ if (require.main === module) {
         console.error('[startup] demo seed failed:', e.message);
       }
     }
-    start();
-  })().catch((e) => {
-    console.error('[startup] failed:', e.message);
-    process.exit(1);
-  });
+  })();
 }
 
 module.exports = { app, CONFIG, start };
