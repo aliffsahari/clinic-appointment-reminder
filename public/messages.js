@@ -77,7 +77,14 @@
     }
   });
 
-  // reply simulator
+  // The reply simulator is demo-only: hidden on pilot (real) instances.
+  fetch('/health').then(function (r) { return r.json(); }).then(function (h) {
+    if (h.demo) {
+      var sim = document.getElementById('simBox');
+      if (sim) sim.hidden = false;
+    }
+  });
+
   var form = document.getElementById('replyForm');
   form.addEventListener('submit', function (e) {
     e.preventDefault();

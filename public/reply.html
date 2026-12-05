@@ -20,6 +20,7 @@
 <p class="muted">Temujanji bertanda RESCHEDULE_REQUESTED di bawah ada permintaan tukar masa dari pesakit (melalui pautan dalam WhatsApp). Semak catatan masa pilihan pesakit, kemudian tekan "Sahkan masa baharu" ATAU tolak.</p>
 <div id="reqList"><p class="muted">Memuatkan…</p></div>
 
+<div id="simBox" hidden>
 <h2 style="margin-top:26px">Simulasi balasan (demo sahaja)</h2>
 <p class="muted">Dalam mod demo/dryrun, gunakan borang ini untuk menunjukkan balasan pesakit diproses ("2"/UBAH = minta tukar, "3"/BATAL = batal, BERHENTI = opt-out).</p>
 <form id="replyForm">
@@ -27,6 +28,7 @@
   <label>Teks balasan <input id="text" required placeholder="cth. 1 / 2 / 3 / UBAH / BATAL / BERHENTI"></label>
   <button class="secondary" type="submit">Proses balasan</button>
 </form>
+</div>
 <div id="result"></div>
 </main>
 <script src="/csrf.js"></script>

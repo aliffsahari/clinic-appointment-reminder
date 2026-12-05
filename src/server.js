@@ -232,7 +232,7 @@ app.get('/staff/confirm', requireStaff, (req, res) => {
 });
 
 app.get('/change', (req, res) => {
-  res.sendFile(path.join(ROOT, 'public', 'change.html'));
+  sendNoCache(res, path.join(ROOT, 'public', 'change.html'));
 });
 
 app.get('/staff/outbox', requireStaff, (req, res) => {
