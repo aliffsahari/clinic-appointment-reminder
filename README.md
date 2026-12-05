@@ -8,11 +8,13 @@ The clinic hands out paper appointment cards. Their existing clinic system is ra
 
 ## The solution
 
-A fast staff tool with three parts:
+A fast staff tool:
 
-1. **Public booking page** (`/book`) — patients fill the form; it opens WhatsApp with a prefilled request. **Nothing is stored server-side.** Patient data is saved only after staff press CONFIRM.
-2. **Staff confirm screen** (`/staff/confirm`) — prefilled from the booking request, few taps, sensible defaults. Target: confirm an appointment in under 15 seconds. Also handles walk-ins and follow-ups.
-3. **Reminder engine** — day-before and day-of WhatsApp reminders, only to patients who opted in, with idempotent sending (no doubles).
+1. **Public booking page** (`/book`) — patients fill the form; it opens WhatsApp with a prefilled request (including a staff reference link). **Nothing is stored server-side.** Patient data is saved only after staff press CONFIRM.
+2. **Staff confirm screen** (`/staff/confirm`) — **autofilled from the booking's staff link**, few taps, sensible defaults. Target: confirm an appointment in under 15 seconds. Also handles walk-ins and follow-ups. Confirmation message includes clickable **UBAH** (reschedule) and **BATAL** (cancel) links for the patient.
+3. **Reminder engine** — day-before and day-of reminders over two channels: WhatsApp (staff taps a ready-written message in the "To remind" list) and **automatic email** (Brevo API or SMTP), only to patients who opted in, with idempotent sending (no doubles).
+4. **Patient self-service** — via the links in the confirmation message, patients can request a reschedule (staff approves on the "Tukar temujanji" page) or cancel, without needing to call the clinic.
+5. **Dashboard** — month calendar, Today/Tomorrow/Upcoming/Past tabs, statuses, search, CSV export.
 
 ## Architecture
 
@@ -21,28 +23,36 @@ flowchart LR
     P[Patient phone] -->|wa.me prefilled msg| W[WhatsApp]
     P -->|/book form, client-side only| B[Booking page]
     B -->|staff link #data=...| S[Staff confirm screen]
-    S -->|CONFIRM saves| DB[(SQLite / Postgres)]
+    S -->|CONFIRM saves| DB[(SQLite local / Postgres via DATABASE_URL)]
     W -->|patient request text| ST[Staff reads in WhatsApp]
     ST --> S
-    C[node-cron every 5 min] -->|due reminders| DB
-    C --> SEND[Sender: dryrun / click / cloudapi]
+    C[node-cron every SCHEDULER_MINUTES] -->|due reminders| DB
+    C --> SEND[WhatsApp sender: dryrun / click / cloudapi]
     SEND --> OUT[Outbox log]
-    SEND -.->|cloudapi only, P2| API[Meta WhatsApp Cloud API]
+    C --> EM[Email sender: Brevo API / SMTP]
+    EM --> OUT
     SEND -->|click mode| STAFFUI[Staff taps wa.me link]
+    SEND -.->|cloudapi only, P2| API[Meta WhatsApp Cloud API]
+    P -->|UBAH/BATAL links| CHG[Patient change page]
+    CHG -->|preferred time| STAFFAPP[Staff approves on Tukar temujanji]
 ```
 
 ## Features
 
-- Public booking page (Bahasa Malaysia default, no server-side storage)
+- Public booking page (Bahasa Malaysia default, no server-side storage; Pagi/Petang/Malam windows; reminders unticked by default; required consent)
 - Staff login (session cookie, hashed password check, rate-limited, CSRF-protected)
-- Confirm appointment screen (prefilled from booking, walk-in support, overlap warning)
-- Dashboard: Today / Tomorrow / Upcoming / Past tabs, statuses (CONFIRMED, RESCHEDULE_REQUESTED, CANCELLED, ARRIVED, DONE, NO_SHOW), search, CSV export
-- Reminder engine: node-cron every 5 minutes; day-before at 09:00 MYT (configurable), day-of N hours before (default 3, configurable — the clinic is open 24 hours)
-- Message templates in Malay and English (`config/messages.json`), previewable
+- Confirm appointment screen (**autofilled from the booking's staff link**, walk-in support, overlap warning)
+- Confirmation message with clickable **UBAH/BATAL links** → patient self-service page → staff approval flow
+- Dashboard: **month calendar** + Today / Tomorrow / Upcoming / Past tabs, statuses (CONFIRMED, RESCHEDULE_REQUESTED, CANCELLED, ARRIVED, DONE, NO_SHOW), search, CSV export, "To remind" section with WhatsApp buttons
+- Reminder engine: `node-cron` every `SCHEDULER_MINUTES` (default 15, Neon-friendly); day-before at 09:00 MYT (configurable), day-of N hours before (default 3, configurable — the clinic is open 24 hours)
+- **Dual-channel reminders**: WhatsApp (click mode, staff taps) + automatic email (Brevo HTTP API — works where SMTP is blocked, e.g. Render free — or SMTP for local/VPS)
+- Message templates in Malay and English (`config/messages.json`) with WhatsApp bold formatting
 - Reply handling: 1 confirm, 2 reschedule, 3 cancel, UBAH, BATAL, BERHENTI/STOP opt-out; simulated incoming-message form in demo mode
-- Demo mode: fake seed data, dryrun sending, fast-forward control, scheduled data reset
-- Message outbox page logging every attempt
-- Privacy: consent stored with timestamp, immediate opt-out, masked phone numbers, no diagnosis/symptom/IC fields anywhere in the data model
+- Data persistence: SQLite locally (default); **Postgres via `DATABASE_URL`** on hosts with ephemeral disks (tables auto-created, safe repeated seed, demo auto-re-seeds when empty)
+- Cold-start resilience: server binds the port before touching the DB, DB-free `/health`, query retry with backoff, friendly 503 page
+- Demo mode: fake seed data, dryrun sending, fast-forward control, auto-reseed on boot when empty
+- Message outbox page logging every WhatsApp and email attempt
+- Privacy: consent stored with timestamp, immediate opt-out, masked phone numbers/emails, no diagnosis/symptom/IC fields anywhere in the data model
 
 ## 5-minute setup
 
@@ -88,11 +98,16 @@ connection string** — it lives in environment variables only.
 | `SMTP_HOST`/`SMTP_PORT`/`SMTP_USER`/`SMTP_PASS`/`SMTP_FROM` | no | SMTP email (local/VPS/paid hosts; port 465) |
 | `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `META_APP_SECRET` | cloudapi only | Meta Cloud API credentials |
 
-## WhatsApp modes — what is and is not tested (honesty section)
+## WhatsApp & email modes — what is and is not tested (honesty section)
 
+**WhatsApp:**
 - **dryrun** — the exact message is written to the outbox and logs. **Fully tested**, used by the demo instance and the test suite. No real WhatsApp messages are ever sent in this mode.
-- **click** (planned default for the real clinic) — reminders appear in a staff list; each has a wa.me button that opens WhatsApp with the text prefilled and marks it sent when pressed. This uses the clinic's existing WhatsApp; no API, no template approval. The wa.me link building is unit-tested; the end-to-end human flow will be verified in the pilot.
+- **click** (running on the real clinic pilot) — reminders appear in a staff list; each has a wa.me button that opens WhatsApp with the text prefilled; staff mark it sent after pressing Send. This uses the clinic's existing WhatsApp; no API, no template approval. **Verified in real use at the clinic.**
 - **cloudapi** (stretch) — Meta WhatsApp Cloud API sender and webhook signature verification, unit-tested **with mocked HTTP only**. It has **never been run against the live Meta API** and no Meta templates have been submitted for approval. Do not rely on it without your own testing.
+
+**Email:**
+- **Brevo HTTP API** — used by the real pilot. Sends automatically when a reminder fires (no staff action needed). Verified end-to-end against the live Brevo API from the deployed instance (message accepted and delivered; note first-time senders can land in spam).
+- **SMTP** (nodemailer) — implemented and unit-tested with mocked transports; **verified locally against Gmail** with an app password. Not usable on Render's free tier (all outbound SMTP ports are network-blocked there) — hence Brevo. Works on local machines, VPS, and SMTP-permitting hosts.
 
 ## Privacy notes (Malaysian PDPA context)
 
@@ -112,11 +127,15 @@ connection string** — it lives in environment variables only.
 
 ## Limitations
 
-- Reply handling is simulated in demo mode; real inbound WhatsApp requires the Cloud API webhook (P2) or staff reading replies in the normal WhatsApp app.
+## Limitations
+
+- Reply handling via links covers reschedule/cancel; free-text WhatsApp replies require staff reading them in the normal WhatsApp app (Cloud API webhook is P2).
 - The Cloud API adapter has never touched the live API (see honesty section above).
 - Single staff password, no per-user accounts yet.
 - No automated database backups built in.
 - Appointment slots are a simple 30-minute overlap check, not a full scheduling engine.
+- Free-tier hosting sleeps (Render) and suspends (Neon): reminders fire when the instance wakes — within one scheduler interval (≤15 min) of their due time. Upgrade to paid or a VPS for always-on.
+- Brevo free tier: 300 emails/day; sending from a gmail.com address requires that address verified as a Brevo sender.
 
 ## Roadmap
 
@@ -127,7 +146,7 @@ connection string** — it lives in environment variables only.
 
 ## How this was built with ILMUcode
 
-Built during the ILMUcode "Jom Bina" hackathon (1–8 Dec 2026) with ILMUcode, an AI coding agent, working from a written spec. The agent scaffolded the Express + SQLite app, implemented the timezone-safe reminder engine, wrote the 35-test suite (node:test), and iterated when tests caught real mismatches (a missing outbox API route, session-cookie handling in integration tests). All decisions about scope, product behaviour, and privacy rules were specified by the repo owner; the agent proposed the simplest option where the spec was ambiguous (documented in docs/ASSUMPTIONS.md). Every commit in this repo was made between 1 and 7 Dec 2026.
+Built during the ILMUcode "Jom Bina" hackathon (1–8 Dec 2026) with ILMUcode, an AI coding agent, working from a written spec. The agent scaffolded the Express + SQLite app, implemented the timezone-safe reminder engine, grew the suite to 52 tests (node:test), and iterated when tests — and real pilot use — caught real issues: a missing outbox route, session-cookie handling in integration tests, iPhone time-picker validation, a CSP rule silently blocking page scripts, WhatsApp link-detection grabbing trailing brackets, and the Postgres migration exposing async/date-shape mismatches between adapters. All decisions about scope, product behaviour, and privacy rules were specified by the repo owner; the agent proposed the simplest option where the spec was ambiguous (documented in docs/ASSUMPTIONS.md). Every commit in this repo was made between 1 and 7 Dec 2026.
 
 ## License
 
