@@ -55,7 +55,17 @@ node scripts/seed.js          # optional demo data
 npm start                     # http://localhost:3000
 ```
 
-Test: `npm test` (35 tests: unit + integration).
+Test: `npm test` (45 tests: unit + integration).
+
+## Data persistence
+
+Locally the app stores data in **SQLite** (`data/clinic.db`) — zero config. On
+hosts with ephemeral filesystems (e.g. Render's free tier, where every deploy
+wipes the disk), set **`DATABASE_URL`** to a Postgres connection string and the
+app switches to Postgres automatically — same interface, no code changes.
+Tables are created on startup if they don't exist, and the demo instance
+re-seeds its fake data on boot when the database is empty. **Never commit the
+connection string** — it lives in environment variables only.
 
 ## Configuration
 
@@ -73,7 +83,9 @@ Test: `npm test` (35 tests: unit + integration).
 | `WHATSAPP_MODE` | no (dryrun) | `dryrun` / `click` / `cloudapi` |
 | `DEMO_MODE` | no (false) | Enables demo strip, fast-forward, relaxed reset |
 | `DEMO_STAFF_HINT` | no (false) | Shows demo password on login page (demo instance only) |
-| `DATABASE_URL` | no | Postgres connection for hosts without persistent disk |
+| `DATABASE_URL` | no | Postgres connection string — persistent storage on ephemeral hosts |
+| `BREVO_API_KEY` | no | Email via Brevo HTTP API (works where SMTP is blocked, e.g. Render free) |
+| `SMTP_HOST`/`SMTP_PORT`/`SMTP_USER`/`SMTP_PASS`/`SMTP_FROM` | no | SMTP email (local/VPS/paid hosts; port 465) |
 | `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `META_APP_SECRET` | cloudapi only | Meta Cloud API credentials |
 
 ## WhatsApp modes — what is and is not tested (honesty section)

@@ -9,7 +9,7 @@ const rateLimit = require('express-rate-limit');
 const cookieSession = require('cookie-session');
 const crypto = require('crypto');
 
-const { createDb } = require('./db');
+const { createDb, initDb } = require('./db');
 const { createSender, waMeLink } = require('./whatsapp');
 const { runPass, startScheduler } = require('./reminders');
 const { normalisePhone, normaliseEmail } = require('./phone');
@@ -561,6 +561,31 @@ api.post('/reminders/:id/:kind/sent', async (req, res) => {
     mode: 'click',
     status: 'sent_via_click',
   });
+  // Email channel must not depend on WHICH path marked the reminder sent:
+  // if the patient has an email, fire it here too (same as the cron pass
+  // would). Failures are logged, never thrown.
+  if (appt.email) {
+    try {
+      const dues = require('./reminders').computeDueReminders({ ...appt, remind_day_before: kind === 'day_before', remind_day_of: kind === 'day_of', day_before_sent_at: null, day_of_sent_at: null }, {
+        nowMs: Date.now(),
+        clinicName: CONFIG.clinicName,
+        clinicAddress: CONFIG.clinicAddress,
+        templates: messages,
+        dayBeforeClockTime: CONFIG.dayBeforeClockTime,
+        dayOfHoursBefore: CONFIG.dayOfHoursBefore,
+        lang: 'ms',
+      });
+      const d = dues.find((x) => x.kind === kind) || dues[0];
+      if (d) {
+        await emailSender.send({
+          patientId: appt.patient_id,
+          to: appt.email,
+          subject: 'Peringatan temujanji — ' + CONFIG.clinicName,
+          text: d.message,
+        });
+      }
+    } catch (e) { /* logged inside EmailSender */ }
+  }
   res.json({ ok: true });
 });
 
@@ -646,18 +671,27 @@ function start() {
 }
 
 if (require.main === module) {
-  // Demo instances auto-seed on boot so a judge always sees sample data,
-  // even on a fresh host with an empty database. Idempotent: skips rows
-  // that already exist. Pilot instances (DEMO_MODE=false) start empty.
-  if (CONFIG.demoMode) {
-    try {
-      require(path.join(ROOT, 'scripts', 'seed.js'));
-      console.log('[startup] demo seed ensured');
-    } catch (e) {
-      console.error('[startup] demo seed failed:', e.message);
+  (async () => {
+    // Await async DB adapters (Postgres) so tables exist before serving.
+    await initDb(db);
+    console.log('[startup] database ready:', process.env.DATABASE_URL ? 'postgres' : 'sqlite');
+    // Demo instances auto-seed on boot (only when empty) so a judge always
+    // sees sample data, even on a fresh host with an ephemeral filesystem.
+    // Pilot instances (DEMO_MODE=false) start empty and keep their data in
+    // Postgres when DATABASE_URL is set.
+    if (CONFIG.demoMode) {
+      try {
+        await require(path.join(ROOT, 'scripts', 'seed.js'));
+        console.log('[startup] demo seed ensured');
+      } catch (e) {
+        console.error('[startup] demo seed failed:', e.message);
+      }
     }
-  }
-  start();
+    start();
+  })().catch((e) => {
+    console.error('[startup] failed:', e.message);
+    process.exit(1);
+  });
 }
 
 module.exports = { app, CONFIG, start };

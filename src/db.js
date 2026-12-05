@@ -69,6 +69,12 @@ class SqliteDb {
     this.db = new Database(file);
     this.db.pragma('journal_mode = WAL');
     this.db.exec(SCHEMA_SQLITE);
+    // Migrations for databases created before a column existed. SQLite has
+    // no ADD COLUMN IF NOT EXISTS, so check first. Safe to run repeatedly.
+    const cols = this.db.prepare('PRAGMA table_info(patients)').all().map((c) => c.name);
+    if (!cols.includes('email')) {
+      this.db.exec('ALTER TABLE patients ADD COLUMN email TEXT');
+    }
   }
 
   upsertPatient({ name, phone, whatsapp_consent, email }) {
@@ -421,4 +427,13 @@ function createDb(opts = {}) {
   return new SqliteDb(file);
 }
 
-module.exports = { createDb, SqliteDb, PostgresDb };
+// Startup helper: awaits async adapters (Postgres) so the schema exists
+// before the server accepts requests. SQLite resolves immediately.
+async function initDb(db) {
+  if (db && typeof db.ready === 'object' && typeof db.ready.then === 'function') {
+    await db.ready;
+  }
+  return db;
+}
+
+module.exports = { createDb, initDb, SqliteDb, PostgresDb };
