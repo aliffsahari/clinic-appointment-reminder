@@ -62,6 +62,25 @@ CREATE TABLE IF NOT EXISTS reminders_queue (
 );
 `;
 
+// pg returns timestamptz columns as JS Date objects; SQLite returns strings.
+// Normalise at the DB boundary so every caller always receives UTC ISO
+// strings (or null), on both adapters. Also converts pg booleans to 0/1 so
+// row consumers see one shape everywhere.
+function normaliseRow(row) {
+  if (!row || typeof row !== 'object') return row;
+  const out = {};
+  for (const [k, v] of Object.entries(row)) {
+    if (v instanceof Date) out[k] = v.toISOString();
+    else if (typeof v === 'boolean') out[k] = v ? 1 : 0;
+    else out[k] = v;
+  }
+  return out;
+}
+
+function normaliseRows(rows) {
+  return (rows || []).map(normaliseRow);
+}
+
 class SqliteDb {
   constructor(file) {
     const Database = require('better-sqlite3');
@@ -77,7 +96,9 @@ class SqliteDb {
     }
   }
 
-  upsertPatient({ name, phone, whatsapp_consent, email }) {
+  // NOTE: all methods are async so both adapters expose the IDENTICAL
+  // interface — call sites always await, on SQLite and Postgres alike.
+  async upsertPatient({ name, phone, whatsapp_consent, email }) {
     const now = new Date().toISOString();
     const emailNorm = email ? String(email).trim().toLowerCase() : null;
     const row = this.db
@@ -103,15 +124,15 @@ class SqliteDb {
     return ins.lastInsertRowid;
   }
 
-  getPatientByPhone(phone) {
-    return this.db.prepare('SELECT * FROM patients WHERE phone = ?').get(phone) || null;
+  async getPatientByPhone(phone) {
+    return normaliseRow(this.db.prepare('SELECT * FROM patients WHERE phone = ?').get(phone)) || null;
   }
 
-  setPatientOptedOut(phone, optedOut) {
+  async setPatientOptedOut(phone, optedOut) {
     this.db.prepare('UPDATE patients SET opted_out = ? WHERE phone = ?').run(optedOut ? 1 : 0, phone);
   }
 
-  insertAppointment(a) {
+  async insertAppointment(a) {
     const ins = this.db
       .prepare(
         `INSERT INTO appointments
@@ -126,16 +147,18 @@ class SqliteDb {
     return ins.lastInsertRowid;
   }
 
-  getAppointment(id) {
-    return this.db
-      .prepare(
-        `SELECT a.*, p.name, p.phone, p.opted_out, p.whatsapp_consent
-         FROM appointments a JOIN patients p ON p.id = a.patient_id WHERE a.id = ?`
-      )
-      .get(id) || null;
+  async getAppointment(id) {
+    return normaliseRow(
+      this.db
+        .prepare(
+          `SELECT a.*, p.name, p.phone, p.email, p.opted_out, p.whatsapp_consent
+           FROM appointments a JOIN patients p ON p.id = a.patient_id WHERE a.id = ?`
+        )
+        .get(id)
+    ) || null;
   }
 
-  updateAppointmentFields(id, fields) {
+  async updateAppointmentFields(id, fields) {
     const allowed = ['starts_at', 'status', 'remind_day_before', 'remind_day_of', 'day_before_sent_at', 'day_of_sent_at', 'notes', 'service'];
     const sets = [];
     const vals = [];
@@ -152,22 +175,24 @@ class SqliteDb {
 
   // Rows the scheduler may act on now. All filtering happens in SQL except
   // due-time math which is done in JS (timezone logic lives in timeutil).
-  listCandidates(nowIso) {
-    return this.db
-      .prepare(
-        `SELECT a.*, p.name, p.phone, p.email, p.opted_out, p.whatsapp_consent
-         FROM appointments a JOIN patients p ON p.id = a.patient_id
-         WHERE a.status = 'CONFIRMED'
-           AND p.opted_out = 0
-           AND p.whatsapp_consent = 1
-           AND a.starts_at > ?
-           AND (a.remind_day_before = 1 OR a.remind_day_of = 1)`
-      )
-      .all(nowIso);
+  async listCandidates(nowIso) {
+    return normaliseRows(
+      this.db
+        .prepare(
+          `SELECT a.*, p.name, p.phone, p.email, p.opted_out, p.whatsapp_consent
+           FROM appointments a JOIN patients p ON p.id = a.patient_id
+           WHERE a.status = 'CONFIRMED'
+             AND p.opted_out = 0
+             AND p.whatsapp_consent = 1
+             AND a.starts_at > ?
+             AND (a.remind_day_before = 1 OR a.remind_day_of = 1)`
+        )
+        .all(nowIso)
+    );
   }
 
-  listAppointments({ from, to, statuses }) {
-    let sql = `SELECT a.*, p.name, p.phone, p.opted_out
+  async listAppointments({ from, to, statuses }) {
+    let sql = `SELECT a.*, p.name, p.phone, p.email, p.opted_out
                FROM appointments a JOIN patients p ON p.id = a.patient_id`;
     const conds = [];
     const vals = [];
@@ -179,22 +204,24 @@ class SqliteDb {
     }
     if (conds.length) sql += ' WHERE ' + conds.join(' AND ');
     sql += ' ORDER BY a.starts_at ASC';
-    return this.db.prepare(sql).all(...vals);
+    return normaliseRows(this.db.prepare(sql).all(...vals));
   }
 
-  searchAppointments(q) {
+  async searchAppointments(q) {
     const like = `%${q}%`;
-    return this.db
-      .prepare(
-        `SELECT a.*, p.name, p.phone, p.opted_out
-         FROM appointments a JOIN patients p ON p.id = a.patient_id
-         WHERE p.name LIKE ? OR p.phone LIKE ?
-         ORDER BY a.starts_at DESC LIMIT 50`
-      )
-      .all(like, like);
+    return normaliseRows(
+      this.db
+        .prepare(
+          `SELECT a.*, p.name, p.phone, p.email, p.opted_out
+           FROM appointments a JOIN patients p ON p.id = a.patient_id
+           WHERE p.name LIKE ? OR p.phone LIKE ?
+           ORDER BY a.starts_at DESC LIMIT 50`
+        )
+        .all(like, like)
+    );
   }
 
-  hasOverlap(startsAtIso, excludeId) {
+  async hasOverlap(startsAtIso, excludeId) {
     // A 30-minute slot guard: any CONFIRMED appointment within [start, start+30min)
     const end = new Date(new Date(startsAtIso).getTime() + 30 * 60000).toISOString();
     const row = excludeId
@@ -203,7 +230,7 @@ class SqliteDb {
     return !!row;
   }
 
-  logMessage({ appointment_id, patient_id, template, direction = 'out', mode, status, error }) {
+  async logMessage({ appointment_id, patient_id, template, direction = 'out', mode, status, error }) {
     const ins = this.db
       .prepare(
         'INSERT INTO message_log (appointment_id, patient_id, template, direction, mode, status, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
@@ -212,17 +239,19 @@ class SqliteDb {
     return ins.lastInsertRowid;
   }
 
-  listMessageLog(limit = 200) {
-    return this.db
-      .prepare(
-        `SELECT m.*, p.name, p.phone, p.email AS patient_email FROM message_log m
-         LEFT JOIN patients p ON p.id = m.patient_id
-         ORDER BY m.created_at DESC LIMIT ?`
-      )
-      .all(limit);
+  async listMessageLog(limit = 200) {
+    return normaliseRows(
+      this.db
+        .prepare(
+          `SELECT m.*, p.name, p.phone, p.email AS patient_email FROM message_log m
+           LEFT JOIN patients p ON p.id = m.patient_id
+           ORDER BY m.created_at DESC LIMIT ?`
+        )
+        .all(limit)
+    );
   }
 
-  markReminderSent(appointmentId, kind) {
+  async markReminderSent(appointmentId, kind) {
     const col = kind === 'day_before' ? 'day_before_sent_at' : 'day_of_sent_at';
     this.db.prepare(`UPDATE appointments SET ${col} = ? WHERE id = ?`).run(new Date().toISOString(), appointmentId);
   }
@@ -231,13 +260,13 @@ class SqliteDb {
     return kind === 'day_before' ? appointment.day_before_sent_at : appointment.day_of_sent_at;
   }
 
-  clearReminderFlags(appointmentId) {
+  async clearReminderFlags(appointmentId) {
     this.db
       .prepare('UPDATE appointments SET day_before_sent_at = NULL, day_of_sent_at = NULL WHERE id = ?')
       .run(appointmentId);
   }
 
-  countAll() {
+  async countAll() {
     const p = this.db.prepare('SELECT COUNT(*) AS c FROM patients').get().c;
     const a = this.db.prepare('SELECT COUNT(*) AS c FROM appointments').get().c;
     return { patients: p, appointments: a };
@@ -374,7 +403,7 @@ class PostgresDb {
 
   async getPatientByPhone(phone) {
     const r = await this.#q('SELECT * FROM patients WHERE phone = $1', [phone]);
-    return r.rows[0] || null;
+    return normaliseRow(r.rows[0]) || null;
   }
 
   async setPatientOptedOut(phone, optedOut) {
@@ -394,9 +423,9 @@ class PostgresDb {
 
   async getAppointment(id) {
     const r = await this.#q(
-      `SELECT a.*, p.name, p.phone, p.opted_out, p.whatsapp_consent
+      `SELECT a.*, p.name, p.phone, p.email, p.opted_out, p.whatsapp_consent
        FROM appointments a JOIN patients p ON p.id = a.patient_id WHERE a.id = $1`, [id]);
-    return r.rows[0] || null;
+    return normaliseRow(r.rows[0]) || null;
   }
 
   async updateAppointmentFields(id, fields) {
@@ -419,7 +448,7 @@ class PostgresDb {
        WHERE a.status = 'CONFIRMED' AND p.opted_out = FALSE AND p.whatsapp_consent = TRUE
          AND a.starts_at > $1 AND (a.remind_day_before = TRUE OR a.remind_day_of = TRUE)`,
       [nowIso]);
-    return r.rows;
+    return normaliseRows(r.rows);
   }
 
   async listAppointments({ from, to, statuses }) {
@@ -437,7 +466,7 @@ class PostgresDb {
     if (conds.length) sql += ' WHERE ' + conds.join(' AND ');
     sql += ' ORDER BY a.starts_at ASC';
     const r = await this.#q(sql, vals);
-    return r.rows;
+    return normaliseRows(r.rows);
   }
 
   async searchAppointments(q) {
@@ -446,7 +475,7 @@ class PostgresDb {
        FROM appointments a JOIN patients p ON p.id = a.patient_id
        WHERE p.name ILIKE $1 OR p.phone ILIKE $1
        ORDER BY a.starts_at DESC LIMIT 50`, [`%${q}%`]);
-    return r.rows;
+    return normaliseRows(r.rows);
   }
 
   async hasOverlap(startsAtIso, excludeId) {
@@ -470,7 +499,7 @@ class PostgresDb {
       `SELECT m.*, p.name, p.phone, p.email AS patient_email FROM message_log m
        LEFT JOIN patients p ON p.id = m.patient_id
        ORDER BY m.created_at DESC LIMIT $1`, [limit]);
-    return r.rows;
+    return normaliseRows(r.rows);
   }
 
   async markReminderSent(appointmentId, kind) {

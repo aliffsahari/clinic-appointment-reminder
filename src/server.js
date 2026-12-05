@@ -243,123 +243,142 @@ app.get('/staff/messages', requireStaff, (req, res) => {
 const api = express.Router();
 api.use(requireStaff);
 
-api.get('/appointments', async (req, res) => {
-  const tab = String(req.query.tab || 'today');
-  const statuses = ['CONFIRMED', 'RESCHEDULE_REQUESTED', 'CANCELLED', 'ARRIVED', 'DONE', 'NO_SHOW'];
-  const mytToday = t.mytDateStr(new Date());
-  let rows;
-  if (req.query.q) {
-    rows = db.searchAppointments(String(req.query.q).slice(0, 60));
-  } else if (tab === 'today') {
-    const from = t.mytToUtcIso(mytToday, '00:00');
-    const toIso = t.mytToUtcIso(mytToday, '23:59');
-    rows = db.listAppointments({ from, to: new Date(new Date(toIso).getTime() + 60000).toISOString() });
-  } else if (tab === 'tomorrow') {
-    const next = new Date(new Date(t.mytToUtcIso(mytToday, '00:00')).getTime() + 24 * 3600000);
-    const from = next.toISOString();
-    const to = new Date(next.getTime() + 24 * 3600000).toISOString();
-    rows = db.listAppointments({ from, to });
-  } else if (tab === 'calendar') {
-    // Month view for the calendar grid: mytMonth=YYYY-MM
-    const mm = /^(\d{4})-(\d{2})$/.exec(String(req.query.month || ''));
-    const y = mm ? Number(mm[1]) : Number(mytToday.slice(0, 4));
-    const m = mm ? Number(mm[2]) : Number(mytToday.slice(5, 7));
-    const from = t.mytToUtcIso(`${y}-${String(m).padStart(2, '0')}`, '00:00');
-    const nextY = m === 12 ? y + 1 : y;
-    const nextM = m === 12 ? 1 : m + 1;
-    const to = t.mytToUtcIso(`${nextY}-${String(nextM).padStart(2, '0')}`, '00:00');
-    rows = db.listAppointments({ from, to });
-  } else if (tab === 'day') {
-    const dd = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(req.query.date || ''));
-    if (dd) {
-      const from = t.mytToUtcIso(`${dd[1]}-${dd[2]}-${dd[3]}`, '00:00');
-      const to = new Date(new Date(from).getTime() + 24 * 3600000).toISOString();
-      rows = db.listAppointments({ from, to });
+api.get('/appointments', async (req, res, next) => {
+  try {
+    const tab = String(req.query.tab || 'today');
+    const statuses = ['CONFIRMED', 'RESCHEDULE_REQUESTED', 'CANCELLED', 'ARRIVED', 'DONE', 'NO_SHOW'];
+    const mytToday = t.mytDateStr(new Date());
+    let rows;
+    if (req.query.q) {
+      rows = await db.searchAppointments(String(req.query.q).slice(0, 60));
+    } else if (tab === 'today') {
+      const from = t.mytToUtcIso(mytToday, '00:00');
+      const toIso = t.mytToUtcIso(mytToday, '23:59');
+      rows = await db.listAppointments({ from, to: new Date(new Date(toIso).getTime() + 60000).toISOString() });
+    } else if (tab === 'tomorrow') {
+      const next = new Date(new Date(t.mytToUtcIso(mytToday, '00:00')).getTime() + 24 * 3600000);
+      const from = next.toISOString();
+      const to = new Date(next.getTime() + 24 * 3600000).toISOString();
+      rows = await db.listAppointments({ from, to });
+    } else if (tab === 'calendar') {
+      // Month view for the calendar grid: mytMonth=YYYY-MM
+      const mm = /^(\d{4})-(\d{2})$/.exec(String(req.query.month || ''));
+      const y = mm ? Number(mm[1]) : Number(mytToday.slice(0, 4));
+      const m = mm ? Number(mm[2]) : Number(mytToday.slice(5, 7));
+      const from = t.mytToUtcIso(`${y}-${String(m).padStart(2, '0')}`, '00:00');
+      const nextY = m === 12 ? y + 1 : y;
+      const nextM = m === 12 ? 1 : m + 1;
+      const to = t.mytToUtcIso(`${nextY}-${String(nextM).padStart(2, '0')}`, '00:00');
+      rows = await db.listAppointments({ from, to });
+    } else if (tab === 'day') {
+      const dd = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(req.query.date || ''));
+      if (dd) {
+        const from = t.mytToUtcIso(`${dd[1]}-${dd[2]}-${dd[3]}`, '00:00');
+        const to = new Date(new Date(from).getTime() + 24 * 3600000).toISOString();
+        rows = await db.listAppointments({ from, to });
+      } else {
+        rows = [];
+      }
+    } else if (tab === 'upcoming') {
+      rows = await db.listAppointments({ from: new Date().toISOString(), statuses: ['CONFIRMED', 'RESCHEDULE_REQUESTED'] });
     } else {
-      rows = [];
+      rows = await db.listAppointments({ to: new Date().toISOString(), statuses: ['CONFIRMED', 'RESCHEDULE_REQUESTED', 'CANCELLED', 'ARRIVED', 'DONE', 'NO_SHOW'] });
     }
-  } else if (tab === 'upcoming') {
-    rows = db.listAppointments({ from: new Date().toISOString(), statuses: ['CONFIRMED', 'RESCHEDULE_REQUESTED'] });
-  } else {
-    rows = db.listAppointments({ to: new Date().toISOString(), statuses: ['CONFIRMED', 'RESCHEDULE_REQUESTED', 'CANCELLED', 'ARRIVED', 'DONE', 'NO_SHOW'] });
-  }
-  res.json({ rows });
+    res.json({ rows });
+  } catch (e) { next(e); }
 });
 
-api.post('/appointments', async (req, res) => {
-  const b = req.body || {};
-  const phone = normalisePhone(String(b.phone || ''));
-  if (!phone.ok) return res.status(400).json({ error: `Nombor telefon tidak sah (${phone.reason})` });
-  if (!b.name || String(b.name).length > 80) return res.status(400).json({ error: 'Nama tidak sah' });
-  const startsAt = t.mytToUtcIso(String(b.date || ''), String(b.time || ''));
-  if (!startsAt) return res.status(400).json({ error: 'Tarikh/masa tidak sah' });
-  const overlap = db.hasOverlap(startsAt);
-  const patientId = db.upsertPatient({
-    name: String(b.name).trim(),
-    phone: phone.e164,
-    whatsapp_consent: !!b.consent,
-  });
-  const id = db.insertAppointment({
-    patient_id: patientId,
-    service: String(b.service || services.services[0]?.id || 'konsultasi'),
-    starts_at: startsAt,
-    remind_day_before: !!b.remind_day_before,
-    remind_day_of: !!b.remind_day_of,
-    confirmed_by: 'staff',
-    notes: String(b.notes || '').slice(0, 200),
-  });
-  res.json({ ok: true, id, overlap: !!overlap, phone: phone.masked });
+api.post('/appointments', async (req, res, next) => {
+  try {
+    const b = req.body || {};
+    const phone = normalisePhone(String(b.phone || ''));
+    if (!phone.ok) return res.status(400).json({ error: `Nombor telefon tidak sah (${phone.reason})` });
+    if (!b.name || String(b.name).length > 80) return res.status(400).json({ error: 'Nama tidak sah' });
+    const startsAt = t.mytToUtcIso(String(b.date || ''), String(b.time || ''));
+    if (!startsAt) return res.status(400).json({ error: 'Tarikh/masa tidak sah' });
+    const overlap = await db.hasOverlap(startsAt);
+    const patientId = await db.upsertPatient({
+      name: String(b.name).trim(),
+      phone: phone.e164,
+      email: emailOf(b),
+      whatsapp_consent: !!b.consent,
+    });
+    const id = await db.insertAppointment({
+      patient_id: patientId,
+      service: String(b.service || services.services[0]?.id || 'konsultasi'),
+      starts_at: startsAt,
+      remind_day_before: !!b.remind_day_before,
+      remind_day_of: !!b.remind_day_of,
+      confirmed_by: 'staff',
+      notes: String(b.notes || '').slice(0, 200),
+    });
+    res.json({ ok: true, id, overlap: !!overlap, phone: phone.masked });
+  } catch (e) { next(e); }
 });
 
-api.post('/appointments/:id/status', async (req, res) => {
-  const appt = db.getAppointment(Number(req.params.id));
-  if (!appt) return res.status(404).json({ error: 'not_found' });
-  const status = String(req.body.status || '');
-  const allowed = ['CONFIRMED', 'RESCHEDULE_REQUESTED', 'CANCELLED', 'ARRIVED', 'DONE', 'NO_SHOW'];
-  if (!allowed.includes(status)) return res.status(400).json({ error: 'bad_status' });
-  db.updateAppointmentFields(appt.id, { status });
-  res.json({ ok: true });
+// helper: validated optional email from body (no throw)
+function emailOf(b) {
+  const e = normaliseEmail(b.email);
+  return e.ok ? e.email : null;
+}
+
+api.post('/appointments/:id/status', async (req, res, next) => {
+  try {
+    const appt = await db.getAppointment(Number(req.params.id));
+    if (!appt) return res.status(404).json({ error: 'not_found' });
+    const status = String(req.body.status || '');
+    const allowed = ['CONFIRMED', 'RESCHEDULE_REQUESTED', 'CANCELLED', 'ARRIVED', 'DONE', 'NO_SHOW'];
+    if (!allowed.includes(status)) return res.status(400).json({ error: 'bad_status' });
+    await db.updateAppointmentFields(appt.id, { status });
+    res.json({ ok: true });
+  } catch (e) { next(e); }
 });
 
-api.post('/appointments/:id/reschedule', async (req, res) => {
-  const appt = db.getAppointment(Number(req.params.id));
-  if (!appt) return res.status(404).json({ error: 'not_found' });
-  const startsAt = t.mytToUtcIso(String(req.body.date || ''), String(req.body.time || ''));
-  if (!startsAt) return res.status(400).json({ error: 'bad_datetime' });
-  const overlap = db.hasOverlap(startsAt, appt.id);
-  db.updateAppointmentFields(appt.id, { starts_at: startsAt, status: 'CONFIRMED' });
-  // Editing date/time resets sent-reminder flags.
-  db.clearReminderFlags(appt.id);
-  res.json({ ok: true, overlap: !!overlap });
+api.post('/appointments/:id/reschedule', async (req, res, next) => {
+  try {
+    const appt = await db.getAppointment(Number(req.params.id));
+    if (!appt) return res.status(404).json({ error: 'not_found' });
+    const startsAt = t.mytToUtcIso(String(req.body.date || ''), String(req.body.time || ''));
+    if (!startsAt) return res.status(400).json({ error: 'bad_datetime' });
+    const overlap = await db.hasOverlap(startsAt, appt.id);
+    await db.updateAppointmentFields(appt.id, { starts_at: startsAt, status: 'CONFIRMED' });
+    // Editing date/time resets sent-reminder flags.
+    await db.clearReminderFlags(appt.id);
+    res.json({ ok: true, overlap: !!overlap });
+  } catch (e) { next(e); }
 });
 
-api.get('/appointments/:id/reminders/relink', async (req, res) => {
-  const appt = db.getAppointment(Number(req.params.id));
-  if (!appt) return res.status(404).json({ error: 'not_found' });
-  const { time } = utc => utc;
-  const { date, time: hm } = t.utcIsoToMyt(appt.starts_at);
-  const msg = render(messages.reminder_day_before.ms, {
-    name: appt.name, clinic: CONFIG.clinicName,
-    date: t.formatMytDate(appt.starts_at, 'ms'), time: hm,
-  });
-  res.json({ wa: waMeLink(appt.phone, msg) });
+api.get('/appointments/:id/reminders/relink', async (req, res, next) => {
+  try {
+    const appt = await db.getAppointment(Number(req.params.id));
+    if (!appt) return res.status(404).json({ error: 'not_found' });
+    const { time: hm } = t.utcIsoToMyt(appt.starts_at);
+    const msg = render(messages.reminder_day_before.ms, {
+      name: appt.name, clinic: CONFIG.clinicName, service: appt.service,
+      date: t.formatMytDate(appt.starts_at, 'ms'), time: hm,
+    });
+    res.json({ wa: waMeLink(appt.phone, msg) });
+  } catch (e) { next(e); }
 });
 
-api.get('/export.csv', async (req, res) => {
-  const rows = db.listAppointments({ statuses: ['CONFIRMED', 'RESCHEDULE_REQUESTED', 'CANCELLED', 'ARRIVED', 'DONE', 'NO_SHOW'] });
-  const head = 'id,date_myt,time_myt,name,phone_masked,service,status,remind_day_before,remind_day_of,confirmed_at';
-  const lines = rows.map((r) => {
-    const { date, time } = t.utcIsoToMyt(r.starts_at) || { date: '', time: '' };
-    const masked = normalisePhone(r.phone).masked || '***';
-    return [r.id, date, time, `"${String(r.name).replace(/"/g, '""')}"`, masked, r.service, r.status, r.remind_day_before ? 'Y' : 'N', r.remind_day_of ? 'Y' : 'N', r.confirmed_at].join(',');
-  });
-  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', 'attachment; filename="appointments.csv"');
-  res.send(head + '\n' + lines.join('\n') + '\n');
+api.get('/export.csv', async (req, res, next) => {
+  try {
+    const rows = await db.listAppointments({ statuses: ['CONFIRMED', 'RESCHEDULE_REQUESTED', 'CANCELLED', 'ARRIVED', 'DONE', 'NO_SHOW'] });
+    const head = 'id,date_myt,time_myt,name,phone_masked,service,status,remind_day_before,remind_day_of,confirmed_at';
+    const lines = rows.map((r) => {
+      const { date, time } = t.utcIsoToMyt(r.starts_at);
+      const masked = normalisePhone(r.phone).masked || '***';
+      return [r.id, date, time, `"${String(r.name).replace(/"/g, '""')}"`, masked, r.service, r.status, r.remind_day_before ? 'Y' : 'N', r.remind_day_of ? 'Y' : 'N', r.confirmed_at].join(',');
+    });
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="appointments.csv"');
+    res.send(head + '\n' + lines.join('\n') + '\n');
+  } catch (e) { next(e); }
 });
 
 // Confirm endpoint used by the confirm page (base64url #data payload or manual).
-api.post('/confirm', async (req, res) => {
+api.post('/confirm', async (req, res, next) => {
+  try {
   const b = req.body || {};
   const phone = normalisePhone(String(b.phone || ''));
   if (!phone.ok) return res.status(400).json({ error: `Nombor telefon tidak sah (${phone.reason})` });
@@ -368,17 +387,17 @@ api.post('/confirm', async (req, res) => {
   if (!b.name || String(b.name).length > 80) return res.status(400).json({ error: 'Nama tidak sah' });
   const startsAt = t.mytToUtcIso(String(b.date || ''), String(b.time || ''));
   if (!startsAt) return res.status(400).json({ error: 'Tarikh/masa tidak sah' });
-  const overlap = db.hasOverlap(startsAt);
+  const overlap = await db.hasOverlap(startsAt);
   if (b.force !== true && overlap) {
     return res.status(409).json({ error: 'overlap', message: 'Waktu ini bertindih dengan temujanji lain. Tekan sahkan sekali lagi untuk teruskan.' });
   }
-  const patientId = db.upsertPatient({
+  const patientId = await db.upsertPatient({
     name: String(b.name).trim(),
     phone: phone.e164,
     email: email.email,
     whatsapp_consent: !!b.consent,
   });
-  const id = db.insertAppointment({
+  const id = await db.insertAppointment({
     patient_id: patientId,
     service: String(b.service || ''),
     starts_at: startsAt,
@@ -387,7 +406,7 @@ api.post('/confirm', async (req, res) => {
     confirmed_by: 'staff',
     notes: String(b.notes || '').slice(0, 200),
   });
-  const appt = db.getAppointment(id);
+  const appt = await db.getAppointment(id);
   const { time: hm } = t.utcIsoToMyt(appt.starts_at);
   const msg = render(messages.confirmation.ms, {
     name: appt.name, service: appt.service, clinic: CONFIG.clinicName,
@@ -400,6 +419,7 @@ api.post('/confirm', async (req, res) => {
   // Confirmation is always offered as a wa.me link (works in every mode;
   // staff press send in their normal WhatsApp).
   res.json({ ok: true, id, phone: phone.masked, wa: waMeLink(appt.phone, msg) });
+  } catch (e) { next(e); }
 });
 
 // ---------- patient self-service change links ----------
@@ -432,130 +452,144 @@ function validToken(id, token) {
 
 // Public patient endpoints (NOT behind staff auth): the token in the URL is
 // the authentication — it authorises action on exactly one appointment.
-app.get('/api/change-lookup', async (req, res) => {
-  const id = Number(req.query.appt);
-  const token = String(req.query.t || '');
-  if (!id || !validToken(id, token)) return res.json({ ok: false });
-  const appt = db.getAppointment(id);
-  if (!appt) return res.json({ ok: false });
-  return res.json({
-    ok: true,
-    appointment_id: appt.id,
-    service: appt.service,
-    starts_at: appt.starts_at,
-    status: appt.status,
-  });
+app.get('/api/change-lookup', async (req, res, next) => {
+  try {
+    const id = Number(req.query.appt);
+    const token = String(req.query.t || '');
+    if (!id || !validToken(id, token)) return res.json({ ok: false });
+    const appt = await db.getAppointment(id);
+    if (!appt) return res.json({ ok: false });
+    return res.json({
+      ok: true,
+      appointment_id: appt.id,
+      service: appt.service,
+      starts_at: appt.starts_at,
+      status: appt.status,
+    });
+  } catch (e) { next(e); }
 });
 
-app.post('/api/change-request', async (req, res) => {
-  const b = req.body || {};
-  const id = Number(b.appt);
-  const token = String(b.t || '');
-  if (!id || !validToken(id, token)) return res.status(403).json({ ok: false, error: 'pautan tidak sah' });
-  const appt = db.getAppointment(id);
-  if (!appt) return res.status(404).json({ ok: false, error: 'not_found' });
+app.post('/api/change-request', async (req, res, next) => {
+  try {
+    const b = req.body || {};
+    const id = Number(b.appt);
+    const token = String(b.t || '');
+    if (!id || !validToken(id, token)) return res.status(403).json({ ok: false, error: 'pautan tidak sah' });
+    const appt = await db.getAppointment(id);
+    if (!appt) return res.status(404).json({ ok: false, error: 'not_found' });
 
-  if (b.cancel === true) {
-    db.updateAppointmentFields(appt.id, { status: 'CANCELLED' });
-    db.logMessage({ appointment_id: appt.id, patient_id: appt.patient_id, template: 'cancel_ack', direction: 'in', mode: 'patient_link', status: 'cancelled_by_patient' });
-    return res.json({ ok: true, cancelled: true });
-  }
+    if (b.cancel === true) {
+      await db.updateAppointmentFields(appt.id, { status: 'CANCELLED' });
+      await db.logMessage({ appointment_id: appt.id, patient_id: appt.patient_id, template: 'cancel_ack', direction: 'in', mode: 'patient_link', status: 'cancelled_by_patient' });
+      return res.json({ ok: true, cancelled: true });
+    }
 
-  const startsAt = t.mytToUtcIso(String(b.date || ''), String(b.time || ''));
-  if (!startsAt) return res.status(400).json({ ok: false, error: 'Tarikh/masa tidak sah' });
-  if (new Date(startsAt).getTime() <= Date.now()) {
-    return res.status(400).json({ ok: false, error: 'Pilih masa yang akan datang.' });
-  }
-  const overlap = db.hasOverlap(startsAt, appt.id);
-  // Patient preference does NOT auto-reschedule: staff must confirm it.
-  // Store the request on the appointment as RESCHEDULE_REQUESTED + notes.
-  const note = `Pesakit minta tukar ke ${b.date} ${b.time}${overlap ? ' (BERTINDIH)' : ''}`;
-  db.updateAppointmentFields(appt.id, {
-    status: 'RESCHEDULE_REQUESTED',
-    notes: note.slice(0, 200),
-  });
-  db.logMessage({ appointment_id: appt.id, patient_id: appt.patient_id, template: 'reschedule_ack', direction: 'in', mode: 'patient_link', status: 'requested:' + b.date + ' ' + b.time });
-  res.json({ ok: true, overlap: !!overlap });
+    const startsAt = t.mytToUtcIso(String(b.date || ''), String(b.time || ''));
+    if (!startsAt) return res.status(400).json({ ok: false, error: 'Tarikh/masa tidak sah' });
+    if (new Date(startsAt).getTime() <= Date.now()) {
+      return res.status(400).json({ ok: false, error: 'Pilih masa yang akan datang.' });
+    }
+    const overlap = await db.hasOverlap(startsAt, appt.id);
+    // Patient preference does NOT auto-reschedule: staff must confirm it.
+    // Store the request on the appointment as RESCHEDULE_REQUESTED + notes.
+    const note = `Pesakit minta tukar ke ${b.date} ${b.time}${overlap ? ' (BERTINDIH)' : ''}`;
+    await db.updateAppointmentFields(appt.id, {
+      status: 'RESCHEDULE_REQUESTED',
+      notes: note.slice(0, 200),
+    });
+    await db.logMessage({ appointment_id: appt.id, patient_id: appt.patient_id, template: 'reschedule_ack', direction: 'in', mode: 'patient_link', status: 'requested:' + b.date + ' ' + b.time });
+    res.json({ ok: true, overlap: !!overlap });
+  } catch (e) { next(e); }
 });
 
 // ---------- replies (simulated in dryrun; webhook later for cloudapi) ----------
-api.post('/replies/simulate', async (req, res) => {
-  if (sender.mode === 'cloudapi') {
-    return res.status(400).json({ error: 'use real webhook in cloudapi mode' });
-  }
-  const text = String(req.body.text || '').slice(0, 200);
-  const phoneRaw = String(req.body.phone || '');
-  const phone = normalisePhone(phoneRaw);
-  const intent = parseReply(text);
-  db.logMessage({ template: 'incoming_reply', direction: 'in', mode: sender.mode, status: intent ? 'parsed:' + intent : 'unparsed' });
-  if (!intent) return res.json({ ok: true, intent: null });
-  if (intent === 'optout') {
-    if (phone.ok) db.setPatientOptedOut(phone.e164, true);
-    db.logMessage({ template: 'optout_ack', mode: sender.mode, status: 'logged' });
-    return res.json({ ok: true, intent, ack: messages.optout_ack.ms });
-  }
-  // Find the patient's next future confirmed appointment.
-  let appt = null;
-  if (phone.ok) {
-    const patient = db.getPatientByPhone(phone.e164);
-    if (patient) {
-      const rows = db.listAppointments({ from: new Date().toISOString(), statuses: ['CONFIRMED', 'RESCHEDULE_REQUESTED'] });
-      appt = rows.reverse().find((r) => r.patient_id === patient.id) || null;
+api.post('/replies/simulate', async (req, res, next) => {
+  try {
+    if (sender.mode === 'cloudapi') {
+      return res.status(400).json({ error: 'use real webhook in cloudapi mode' });
     }
-  }
-  if (!appt) return res.json({ ok: true, intent, matched: false });
-  if (intent === 'confirm') {
-    db.updateAppointmentFields(appt.id, { status: 'CONFIRMED' });
-  } else if (intent === 'reschedule') {
-    db.updateAppointmentFields(appt.id, { status: 'RESCHEDULE_REQUESTED' });
-  } else if (intent === 'cancel') {
-    db.updateAppointmentFields(appt.id, { status: 'CANCELLED' });
-  }
-  db.logMessage({ appointment_id: appt.id, patient_id: appt.patient_id, template: intent + '_ack', mode: sender.mode, status: 'logged' });
-  res.json({ ok: true, intent, matched: true, appointmentId: appt.id, status: intent === 'confirm' ? 'CONFIRMED' : intent === 'reschedule' ? 'RESCHEDULE_REQUESTED' : 'CANCELLED' });
+    const text = String(req.body.text || '').slice(0, 200);
+    const phoneRaw = String(req.body.phone || '');
+    const phone = normalisePhone(phoneRaw);
+    const intent = parseReply(text);
+    await db.logMessage({ template: 'incoming_reply', direction: 'in', mode: sender.mode, status: intent ? 'parsed:' + intent : 'unparsed' });
+    if (!intent) return res.json({ ok: true, intent: null });
+    if (intent === 'optout') {
+      if (phone.ok) await db.setPatientOptedOut(phone.e164, true);
+      await db.logMessage({ template: 'optout_ack', mode: sender.mode, status: 'logged' });
+      return res.json({ ok: true, intent, ack: messages.optout_ack.ms });
+    }
+    // Find the patient's next future confirmed appointment.
+    let appt = null;
+    if (phone.ok) {
+      const patient = await db.getPatientByPhone(phone.e164);
+      if (patient) {
+        const rows = await db.listAppointments({ from: new Date().toISOString(), statuses: ['CONFIRMED', 'RESCHEDULE_REQUESTED'] });
+        appt = rows.reverse().find((r) => r.patient_id === patient.id) || null;
+      }
+    }
+    if (!appt) return res.json({ ok: true, intent, matched: false });
+    if (intent === 'confirm') {
+      await db.updateAppointmentFields(appt.id, { status: 'CONFIRMED' });
+    } else if (intent === 'reschedule') {
+      await db.updateAppointmentFields(appt.id, { status: 'RESCHEDULE_REQUESTED' });
+    } else if (intent === 'cancel') {
+      await db.updateAppointmentFields(appt.id, { status: 'CANCELLED' });
+    }
+    await db.logMessage({ appointment_id: appt.id, patient_id: appt.patient_id, template: intent + '_ack', mode: sender.mode, status: 'logged' });
+    res.json({ ok: true, intent, matched: true, appointmentId: appt.id, status: intent === 'confirm' ? 'CONFIRMED' : intent === 'reschedule' ? 'RESCHEDULE_REQUESTED' : 'CANCELLED' });
+  } catch (e) { next(e); }
 });
 
-api.get('/reminders/pending', async (req, res) => {
-  // "To remind" list for click mode: appointments whose reminders are due now,
-  // with the exact message and a wa.me link. Sending happens when staff tap
-  // the button and press Send in their own WhatsApp, then mark it sent here.
-  const nowMs = Date.now();
-  const nowIso = new Date(nowMs).toISOString();
-  const candidates = db.listCandidates(nowIso);
-  const out = [];
-  for (const appt of candidates) {
-    if (new Date(appt.starts_at).getTime() <= nowMs) continue; // overdue guard
-    const dues = require('./reminders').computeDueReminders(appt, {
-      nowMs,
-      clinicName: CONFIG.clinicName,
-      clinicAddress: CONFIG.clinicAddress,
-      templates: messages,
-      dayBeforeClockTime: CONFIG.dayBeforeClockTime,
-      dayOfHoursBefore: CONFIG.dayOfHoursBefore,
-      lang: 'ms',
-    });
-    for (const d of dues) {
-      out.push({
-        appointment_id: appt.id,
-        kind: d.kind,
-        patient: appt.name,
-        phone_masked: normalisePhone(appt.phone).masked,
-        message: d.message,
-        wa: waMeLink(appt.phone, d.message),
-      });
+api.get('/reminders/pending', async (req, res, next) => {
+  try {
+    // "To remind" list for click mode: appointments whose reminders are due now,
+    // with the exact message and a wa.me link. Sending happens when staff tap
+    // the button and press Send in their own WhatsApp, then mark it sent here.
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const candidates = await db.listCandidates(nowIso);
+    const out = [];
+    for (const appt of candidates) {
+      // Per-row guard: one bad row must never break the whole list.
+      try {
+        if (new Date(appt.starts_at).getTime() <= nowMs) continue; // overdue guard
+        const dues = require('./reminders').computeDueReminders(appt, {
+          nowMs,
+          clinicName: CONFIG.clinicName,
+          clinicAddress: CONFIG.clinicAddress,
+          templates: messages,
+          dayBeforeClockTime: CONFIG.dayBeforeClockTime,
+          dayOfHoursBefore: CONFIG.dayOfHoursBefore,
+          lang: 'ms',
+        });
+        for (const d of dues) {
+          out.push({
+            appointment_id: appt.id,
+            kind: d.kind,
+            patient: appt.name,
+            phone_masked: normalisePhone(appt.phone).masked,
+            message: d.message,
+            wa: waMeLink(appt.phone, d.message),
+          });
+        }
+      } catch (rowErr) {
+        console.error(`[pending] appointment ${appt?.id} skipped:`, rowErr.message);
+      }
     }
-  }
-  res.json({ rows: out });
+    res.json({ rows: out });
+  } catch (e) { next(e); }
 });
 
-api.post('/reminders/:id/:kind/sent', async (req, res) => {
-  const appt = db.getAppointment(Number(req.params.id));
-  if (!appt) return res.status(404).json({ error: 'not_found' });
-  const kind = String(req.params.kind);
-  if (!['day_before', 'day_of'].includes(kind)) return res.status(400).json({ error: 'bad_kind' });
-  if (db.reminderSentAt(appt, kind)) return res.json({ ok: true, already: true });
-  db.markReminderSent(appt.id, kind);
-  db.logMessage({
+api.post('/reminders/:id/:kind/sent', async (req, res, next) => {
+  try {
+    const appt = await db.getAppointment(Number(req.params.id));
+    if (!appt) return res.status(404).json({ error: 'not_found' });
+    const kind = String(req.params.kind);
+    if (!['day_before', 'day_of'].includes(kind)) return res.status(400).json({ error: 'bad_kind' });
+    if (db.reminderSentAt(appt, kind)) return res.json({ ok: true, already: true });
+    await db.markReminderSent(appt.id, kind);
+    await db.logMessage({
     appointment_id: appt.id,
     patient_id: appt.patient_id,
     template: kind === 'day_before' ? 'reminder_day_before' : 'reminder_day_of',
@@ -588,18 +622,22 @@ api.post('/reminders/:id/:kind/sent', async (req, res) => {
     } catch (e) { /* logged inside EmailSender */ }
   }
   res.json({ ok: true });
+  } catch (e) { next(e); }
 });
 
-api.get('/messages', async (req, res) => {
-  const rows = db.listMessageLog(Number(req.query.limit || 200));
-  res.json({ rows });
+api.get('/messages', async (req, res, next) => {
+  try {
+    const rows = await db.listMessageLog(Number(req.query.limit || 200));
+    res.json({ rows });
+  } catch (e) { next(e); }
 });
 
 // ---------- scheduler controls ----------
-api.post('/scheduler/run-now', async (req, res) => {
-  const offsetMin = Number(req.body.nowOffsetMin || 0);
-  const nowMs = Date.now() + offsetMin * 60000;
-  const result = await runPass(db, sender, {
+api.post('/scheduler/run-now', async (req, res, next) => {
+  try {
+    const offsetMin = Number(req.body.nowOffsetMin || 0);
+    const nowMs = Date.now() + offsetMin * 60000;
+    const result = await runPass(db, sender, {
     nowMs,
     clinicName: CONFIG.clinicName,
     clinicAddress: CONFIG.clinicAddress,
@@ -610,6 +648,7 @@ api.post('/scheduler/run-now', async (req, res) => {
     emailSender,
   });
   res.json({ ok: true, ...result });
+  } catch (e) { next(e); }
 });
 
 // Demo fast-forward: shift "now" ahead so a judge can watch reminders fire.
@@ -617,20 +656,22 @@ api.post('/scheduler/run-now', async (req, res) => {
 // Notes: 24h overshoots appointments happening tomorrow, so the demo UI
 // offers smaller steps too; the overdue rule still applies (appointments in
 // the past never get reminders).
-api.post('/demo/fast-forward', async (req, res) => {
-  if (!CONFIG.demoMode) return res.status(403).json({ error: 'demo only' });
-  const hours = Math.min(Math.max(Number(req.body.hours || 24), 1), 48);
-  const result = await runPass(db, sender, {
-    nowMs: Date.now() + hours * 3600000,
-    clinicName: CONFIG.clinicName,
-    clinicAddress: CONFIG.clinicAddress,
-    templates: messages,
-    dayBeforeClockTime: CONFIG.dayBeforeClockTime,
-    dayOfHoursBefore: CONFIG.dayOfHoursBefore,
-    lang: 'ms',
-    emailSender,
-  });
-  res.json({ ok: true, fastForwardedHours: hours, ...result });
+api.post('/demo/fast-forward', async (req, res, next) => {
+  try {
+    if (!CONFIG.demoMode) return res.status(403).json({ error: 'demo only' });
+    const hours = Math.min(Math.max(Number(req.body.hours || 24), 1), 48);
+    const result = await runPass(db, sender, {
+      nowMs: Date.now() + hours * 3600000,
+      clinicName: CONFIG.clinicName,
+      clinicAddress: CONFIG.clinicAddress,
+      templates: messages,
+      dayBeforeClockTime: CONFIG.dayBeforeClockTime,
+      dayOfHoursBefore: CONFIG.dayOfHoursBefore,
+      lang: 'ms',
+      emailSender,
+    });
+    res.json({ ok: true, fastForwardedHours: hours, ...result });
+  } catch (e) { next(e); }
 });
 
 app.use('/api', api);
@@ -654,8 +695,25 @@ app.use((err, req, res, next) => {
       `<button onclick="location.reload()" class="primary">Muat semula</button></main></body></html>`
     );
   }
-  console.error('[error]', err.message);
-  res.status(500).send('Server error');
+  console.error('[error]', err.stack || err.message);
+  if (req.path.startsWith('/api/')) {
+    return res.status(500).json({ error: 'Ralat server. Sila cuba semula.' });
+  }
+  res.status(500).send(
+    `<!doctype html><html lang="ms"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+    `<title>Ralat</title><link rel="stylesheet" href="/style.css"></head><body class="center"><main class="card narrow">` +
+    `<h1>Ada masalah</h1><p>Permintaan ini gagal. Sila muat semula dan cuba lagi.</p>` +
+    `<button onclick="location.reload()" class="primary">Muat semula</button></main></body></html>`
+  );
+});
+
+// Last-resort process-level guards: a bug in one request must never kill the
+// process (Render restarts would cascade). Log and keep serving.
+process.on('uncaughtException', (e) => {
+  console.error('[uncaught]', e.stack || e.message);
+});
+process.on('unhandledRejection', (e) => {
+  console.error('[unhandledRejection]', (e && (e.stack || e.message)) || e);
 });
 
 function start() {

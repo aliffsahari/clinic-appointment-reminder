@@ -116,3 +116,11 @@ Verified behaviours built into the app:
 - One remaining caveat: the very first request after a long idle period can
   take several seconds (Render instance boot + Neon wake). That's slow, not
   broken.
+
+## DATABASE_URL SSL mode (silencing the pg warning)
+
+Node's `pg` prints a warning for `sslmode=require` because it currently maps
+to `verify-full` (the *stronger* setting). Either is fine; to make the
+connection string explicit, append `sslmode=verify-full` (keeps current
+behaviour) or `uselibpqcompat=true&sslmode=require` (libpq compatibility).
+Both silence the warning. Never commit the connection string.

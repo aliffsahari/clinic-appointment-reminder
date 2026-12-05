@@ -57,61 +57,67 @@ function computeDueReminders(appointment, opts) {
 }
 
 // Run one scheduler pass over all candidates. Returns a summary.
+// Per-row isolation: one bad appointment row can never break the whole pass.
 async function runPass(db, sender, opts) {
   const nowMs = opts.nowMs ?? Date.now();
   const nowIso = new Date(nowMs).toISOString();
-  const candidates = db.listCandidates(nowIso);
+  const candidates = await db.listCandidates(nowIso);
   const sent = [];
   const skipped = [];
 
   for (const appt of candidates) {
-    // Overdue guard: only send if the appointment is still in the future.
-    if (new Date(appt.starts_at).getTime() <= nowMs) {
-      skipped.push({ id: appt.id, reason: 'appointment_in_past' });
-      continue;
-    }
-    const dues = computeDueReminders(appt, opts);
-    for (const d of dues) {
-      // Idempotency: re-check sent flag immediately before marking.
-      const fresh = db.getAppointment(appt.id);
-      if (db.reminderSentAt(fresh, d.kind)) {
-        skipped.push({ id: appt.id, kind: d.kind, reason: 'already_sent' });
+    try {
+      // Overdue guard: only send if the appointment is still in the future.
+      if (new Date(appt.starts_at).getTime() <= nowMs) {
+        skipped.push({ id: appt.id, reason: 'appointment_in_past' });
         continue;
       }
-      const result = await sender.send({
-        appointmentId: appt.id,
-        patientId: appt.patient_id,
-        phone: appt.phone,
-        message: d.message,
-        template: d.template,
-      });
-      if (result.ok) {
-        db.markReminderSent(appt.id, d.kind);
-        sent.push({ id: appt.id, kind: d.kind, mode: result.mode });
-        // Optional parallel email (independent channel; failure doesn't
-        // affect the WhatsApp flow). Sent after the WhatsApp-side marking
-        // so email errors can never block or duplicate the main flow.
-        if (opts.emailSender && appt.email) {
-          try {
-            await opts.emailSender.send({
-              patientId: appt.patient_id,
-              to: appt.email,
-              subject: 'Peringatan temujanji — ' + (opts.clinicName || 'Klinik'),
-              text: d.message,
-            });
-          } catch (e2) { /* logged inside EmailSender */ }
+      const dues = computeDueReminders(appt, opts);
+      for (const d of dues) {
+        // Idempotency: re-check sent flag immediately before marking.
+        const fresh = await db.getAppointment(appt.id);
+        if (db.reminderSentAt(fresh, d.kind)) {
+          skipped.push({ id: appt.id, kind: d.kind, reason: 'already_sent' });
+          continue;
         }
-      } else {
-        db.logMessage({
-          appointment_id: appt.id,
-          patient_id: appt.patient_id,
+        const result = await sender.send({
+          appointmentId: appt.id,
+          patientId: appt.patient_id,
+          phone: appt.phone,
+          message: d.message,
           template: d.template,
-          mode: sender.mode,
-          status: 'error',
-          error: result.error,
         });
-        skipped.push({ id: appt.id, kind: d.kind, reason: result.error });
+        if (result.ok) {
+          await db.markReminderSent(appt.id, d.kind);
+          sent.push({ id: appt.id, kind: d.kind, mode: result.mode });
+          // Optional parallel email (independent channel; failure doesn't
+          // affect the WhatsApp flow). Sent after the WhatsApp-side marking
+          // so email errors can never block or duplicate the main flow.
+          if (opts.emailSender && appt.email) {
+            try {
+              await opts.emailSender.send({
+                patientId: appt.patient_id,
+                to: appt.email,
+                subject: 'Peringatan temujanji — ' + (opts.clinicName || 'Klinik'),
+                text: d.message,
+              });
+            } catch (e2) { /* logged inside EmailSender */ }
+          }
+        } else {
+          await db.logMessage({
+            appointment_id: appt.id,
+            patient_id: appt.patient_id,
+            template: d.template,
+            mode: sender.mode,
+            status: 'error',
+            error: result.error,
+          });
+          skipped.push({ id: appt.id, kind: d.kind, reason: result.error });
+        }
       }
+    } catch (rowErr) {
+      console.error(`[scheduler] appointment ${appt?.id} failed, continuing:`, rowErr.message);
+      skipped.push({ id: appt?.id, reason: 'row_error: ' + rowErr.message });
     }
   }
 

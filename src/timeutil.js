@@ -40,10 +40,14 @@ function mytToUtcIso(dateStr, timeStr) {
   return new Date(ms).toISOString();
 }
 
-// UTC ISO -> 'YYYY-MM-DD' and 'HH:MM' in MYT
+// UTC ISO (or Date) -> 'YYYY-MM-DD' and 'HH:MM' in MYT. Throws with the bad
+// value on invalid input so bugs surface loudly instead of null-crashing
+// downstream (learned the hard way with pg Date columns).
 function utcIsoToMyt(iso) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
+  const d = iso instanceof Date ? iso : new Date(iso);
+  if (Number.isNaN(d.getTime())) {
+    throw new Error(`utcIsoToMyt: invalid time value: ${JSON.stringify(String(iso)).slice(0, 80)}`);
+  }
   const p = mytParts(d);
   return { date: `${p.year}-${pad2(p.month)}-${pad2(p.day)}`, time: `${pad2(p.hour)}:${pad2(p.minute)}` };
 }
@@ -53,9 +57,11 @@ const DAY_NAMES_EN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'F
 
 // Human date 'Hari, 3 Dis 2026'
 function formatMytDate(iso, lang = 'ms') {
-  const { date } = utcIsoToMyt(iso) || {};
-  if (!date) return '';
-  const p = mytParts(new Date(iso));
+  const d = iso instanceof Date ? iso : new Date(iso);
+  if (Number.isNaN(d.getTime())) {
+    throw new Error(`formatMytDate: invalid time value: ${JSON.stringify(String(iso)).slice(0, 80)}`);
+  }
+  const p = mytParts(d);
   const months = lang === 'ms' ? MONTHS_MS : MONTHS_EN;
   const days = lang === 'ms' ? DAY_NAMES_MS : DAY_NAMES_EN;
   return `${days[p.weekday]}, ${p.day} ${months[p.month - 1]} ${p.year}`;
@@ -67,8 +73,7 @@ const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep'
 // Due-time calculation for the day-before reminder: at the configured MYT
 // clock time (e.g. 09:00) on the calendar day before the appointment (MYT).
 function dayBeforeDueIso(appointmentStartIso, reminderClockTime) {
-  const start = utcIsoToMyt(appointmentStartIso);
-  if (!start) return null;
+  const start = utcIsoToMyt(appointmentStartIso); // throws loudly on bad input
   // Construct the previous MYT calendar day at reminderClockTime.
   const [y, mo, d] = start.date.split('-').map(Number);
   const prevDayMs = Date.UTC(y, mo - 1, d - 1);
