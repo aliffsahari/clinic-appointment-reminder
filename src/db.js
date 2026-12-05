@@ -263,6 +263,29 @@ class PostgresDb {
     this.ready = this._initWithRetry();
   }
 
+  // Runtime query wrapper: retried on connection-class errors so a waking
+  // Neon turns into a slow request instead of a 502. Detects the pg error
+  // names that indicate the connection dropped/cold-started.
+  async #q(text, params = []) {
+    await this.ready;
+    const RETRYABLE = new Set([
+      'ECONNREFUSED', 'ETIMEDOUT', 'ECONNRESET', 'EPIPE', 'ENOTFOUND',
+      'ConnectionTerminated', 'ConnectionError', 'TimeoutError',
+    ]);
+    const MAX = 4;
+    for (let attempt = 1; attempt <= MAX; attempt++) {
+      try {
+        return await this.pool.query(text, params);
+      } catch (e) {
+        const retryable = RETRYABLE.has(e.code) || RETRYABLE.has(e.constructor?.name) ||
+          /connection|terminated|timeout|ECONN/i.test(e.message || '');
+        if (!retryable || attempt === MAX) throw e;
+        console.warn(`[db] query retry ${attempt}/${MAX - 1}: ${e.message}`);
+        await new Promise((r) => setTimeout(r, 1500 * attempt));
+      }
+    }
+  }
+
   async _initWithRetry(attempts = 5) {
     let lastErr;
     for (let i = 1; i <= attempts; i++) {
@@ -300,11 +323,6 @@ class PostgresDb {
       id SERIAL PRIMARY KEY, appointment_id INTEGER, patient_id INTEGER,
       template TEXT NOT NULL, direction TEXT NOT NULL DEFAULT 'out', mode TEXT NOT NULL,
       status TEXT NOT NULL, error TEXT, created_at TIMESTAMPTZ NOT NULL)`);
-  }
-
-  async #q(text, params = []) {
-    await this.ready;
-    return this.pool.query(text, params);
   }
 
   async upsertPatient({ name, phone, whatsapp_consent, email }) {
