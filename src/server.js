@@ -612,6 +612,9 @@ api.get('/reminders/pending', async (req, res, next) => {
           lang: 'ms',
         });
         for (const d of dues) {
+          // Only WhatsApp-pending items appear in the staff list; the email
+          // channel is automatic and does not need staff action.
+          if (!d.channels.includes('wa')) continue;
           out.push({
             appointment_id: appt.id,
             kind: d.kind,
@@ -619,6 +622,7 @@ api.get('/reminders/pending', async (req, res, next) => {
             phone_masked: normalisePhone(appt.phone).masked,
             message: d.message,
             wa: waMeLink(appt.phone, d.message),
+            email_done: !d.channels.includes('email'),
           });
         }
       } catch (rowErr) {
@@ -635,41 +639,43 @@ api.post('/reminders/:id/:kind/sent', async (req, res, next) => {
     if (!appt) return res.status(404).json({ error: 'not_found' });
     const kind = String(req.params.kind);
     if (!['day_before', 'day_of'].includes(kind)) return res.status(400).json({ error: 'bad_kind' });
-    if (db.reminderSentAt(appt, kind)) return res.json({ ok: true, already: true });
-    await db.markReminderSent(appt.id, kind);
+    // Marks the WHATSAPP channel only — the email channel has its own flag.
+    if (db.reminderSentAt(appt, kind, 'wa')) return res.json({ ok: true, already: true });
+    await db.markReminderSent(appt.id, kind, 'wa');
     await db.logMessage({
-    appointment_id: appt.id,
-    patient_id: appt.patient_id,
-    template: kind === 'day_before' ? 'reminder_day_before' : 'reminder_day_of',
-    mode: 'click',
-    status: 'sent_via_click',
-  });
-  // Email channel must not depend on WHICH path marked the reminder sent:
-  // if the patient has an email, fire it here too (same as the cron pass
-  // would). Failures are logged, never thrown.
-  if (appt.email) {
-    try {
-      const dues = require('./reminders').computeDueReminders({ ...appt, remind_day_before: kind === 'day_before', remind_day_of: kind === 'day_of', day_before_sent_at: null, day_of_sent_at: null }, {
-        nowMs: Date.now(),
-        clinicName: CONFIG.clinicName,
-        clinicAddress: CONFIG.clinicAddress,
-        templates: messages,
-        dayBeforeClockTime: CONFIG.dayBeforeClockTime,
-        dayOfHoursBefore: CONFIG.dayOfHoursBefore,
-        lang: 'ms',
-      });
-      const d = dues.find((x) => x.kind === kind) || dues[0];
-      if (d) {
-        await emailSender.send({
-          patientId: appt.patient_id,
-          to: appt.email,
-          subject: 'Peringatan temujanji — ' + CONFIG.clinicName,
-          text: d.message,
+      appointment_id: appt.id,
+      patient_id: appt.patient_id,
+      template: kind === 'day_before' ? 'reminder_day_before' : 'reminder_day_of',
+      mode: 'click',
+      status: 'sent_via_click',
+    });
+    // Email fallback: if the automatic path never fired (e.g. instance slept
+    // through the due window and staff act first), send it here too. Its own
+    // flag keeps this idempotent.
+    if (appt.email && !db.reminderSentAt(appt, kind, 'email')) {
+      try {
+        const dues = require('./reminders').computeDueReminders({ ...appt, remind_day_before: kind === 'day_before', remind_day_of: kind === 'day_of' }, {
+          nowMs: Date.now(),
+          clinicName: CONFIG.clinicName,
+          clinicAddress: CONFIG.clinicAddress,
+          templates: messages,
+          dayBeforeClockTime: CONFIG.dayBeforeClockTime,
+          dayOfHoursBefore: CONFIG.dayOfHoursBefore,
+          lang: 'ms',
         });
-      }
-    } catch (e) { /* logged inside EmailSender */ }
-  }
-  res.json({ ok: true });
+        const d = dues.find((x) => x.kind === kind && x.channels.includes('email'));
+        if (d) {
+          const em = await emailSender.send({
+            patientId: appt.patient_id,
+            to: appt.email,
+            subject: 'Peringatan temujanji — ' + CONFIG.clinicName,
+            text: d.message,
+          });
+          if (em.ok) await db.markReminderSent(appt.id, kind, 'email');
+        }
+      } catch (e) { /* logged inside EmailSender */ }
+    }
+    res.json({ ok: true });
   } catch (e) { next(e); }
 });
 

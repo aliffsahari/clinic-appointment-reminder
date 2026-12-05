@@ -28,6 +28,7 @@ function makeAppt(overrides = {}) {
     patient_id: 1,
     name: 'Pesakit Contoh',
     phone: '+601200000001',
+    email: 'contoh@example.com',
     service: 'Konsultasi Am',
     status: 'CONFIRMED',
     opted_out: 0,
@@ -36,12 +37,17 @@ function makeAppt(overrides = {}) {
     remind_day_of: 1,
     day_before_sent_at: null,
     day_of_sent_at: null,
+    wa_day_before_sent_at: null,
+    wa_day_of_sent_at: null,
+    email_day_before_sent_at: null,
+    email_day_of_sent_at: null,
     starts_at: '2026-12-06T02:30:00.000Z', // 10:30 MYT 6 Dec
     ...overrides,
   };
 }
 
 // In-memory db implementing the interface subset the engine uses.
+// Channel-aware flags like the real adapters.
 function fakeDb(appointments) {
   const rows = appointments;
   const log = [];
@@ -49,11 +55,20 @@ function fakeDb(appointments) {
     log: log,
     listCandidates() { return rows.filter((a) => a.status === 'CONFIRMED' && !a.opted_out && a.whatsapp_consent); },
     getAppointment(id) { return rows.find((a) => a.id === id); },
-    reminderSentAt(a, kind) { return kind === 'day_before' ? a.day_before_sent_at : a.day_of_sent_at; },
-    markReminderSent(id, kind) {
+    reminderSentAt(a, kind, channel) {
+      if (channel === 'wa' || channel === 'email') {
+        return a[`${channel}_${kind}_sent_at`] || null;
+      }
+      return kind === 'day_before' ? a.day_before_sent_at : a.day_of_sent_at;
+    },
+    markReminderSent(id, kind, channel) {
       const a = rows.find((x) => x.id === id);
-      if (kind === 'day_before') a.day_before_sent_at = new Date().toISOString();
-      else a.day_of_sent_at = new Date().toISOString();
+      const ch = channel === 'email' ? 'email' : 'wa';
+      a[`${ch}_${kind}_sent_at`] = new Date().toISOString();
+      // Combined flag when both channels done (email not needed => done).
+      const waDone = !!a[`wa_${kind}_sent_at`];
+      const emailDone = a.email ? !!a[`email_${kind}_sent_at`] : true;
+      if (waDone && emailDone) a[`${kind}_sent_at`] = new Date().toISOString();
     },
     logMessage(m) { log.push(m); },
   };
@@ -82,8 +97,12 @@ test('no reminder before due times', () => {
 });
 
 test('day-of only fires within window (3h default)', () => {
-  // now = 2.5h before start: day-of due, day-before sent already
-  const appt = makeAppt({ day_before_sent_at: '2026-12-05T01:00:00.000Z' });
+  // now = 2.5h before start: day-of due, day-before sent already (both channels)
+  const appt = makeAppt({
+    wa_day_before_sent_at: '2026-12-05T01:00:00.000Z',
+    email_day_before_sent_at: '2026-12-05T01:00:00.000Z',
+    day_before_sent_at: '2026-12-05T01:00:00.000Z',
+  });
   const dues = computeDueReminders(appt, fakeOpts({ nowMs: Date.parse('2026-12-05T23:59:59Z') }));
   assert.deepStrictEqual(dues.map((d) => d.kind), ['day_of']);
 });
@@ -93,13 +112,51 @@ test('no day-of reminder more than 3h ahead', () => {
   assert.deepStrictEqual(dues.map((d) => d.kind), ['day_before']);
 });
 
-test('already-sent flags prevent re-computation', () => {
+test('already-sent flags prevent re-computation (both channels done)', () => {
   const appt = makeAppt({
+    wa_day_before_sent_at: '2026-12-05T01:00:00.000Z',
+    email_day_before_sent_at: '2026-12-05T01:00:00.000Z',
+    wa_day_of_sent_at: '2026-12-06T00:00:00.000Z',
+    email_day_of_sent_at: '2026-12-06T00:00:00.000Z',
     day_before_sent_at: '2026-12-05T01:00:00.000Z',
     day_of_sent_at: '2026-12-06T00:00:00.000Z',
   });
   const dues = computeDueReminders(appt, fakeOpts());
   assert.strictEqual(dues.length, 0);
+});
+
+test('channel independence: email sent, WhatsApp still pending', () => {
+  // Email fired automatically; WA flag unset -> reminder still due for WA only.
+  // now = 2026-12-06T00:00:00Z: day-before due AND day-of due (within 3h).
+  const appt = makeAppt({
+    email_day_before_sent_at: '2026-12-05T01:05:00.000Z',
+    email_day_of_sent_at: '2026-12-06T00:00:00.000Z',
+  });
+  const dues = computeDueReminders(appt, fakeOpts({ nowMs: Date.parse('2026-12-06T00:00:00Z') }));
+  assert.strictEqual(dues.length, 2);
+  for (const d of dues) {
+    assert.deepStrictEqual(d.channels, ['wa']); // email done, WA pending
+  }
+});
+
+test('channel independence: WhatsApp sent, email still pending', () => {
+  const appt = makeAppt({
+    wa_day_before_sent_at: '2026-12-05T01:05:00.000Z',
+    wa_day_of_sent_at: '2026-12-06T00:00:00.000Z',
+  });
+  const dues = computeDueReminders(appt, fakeOpts({ nowMs: Date.parse('2026-12-06T00:00:00Z') }));
+  assert.strictEqual(dues.length, 2);
+  for (const d of dues) {
+    assert.deepStrictEqual(d.channels, ['email']);
+  }
+});
+
+test('no email channel when patient has no email address', () => {
+  const dues = computeDueReminders(makeAppt({ email: null }), fakeOpts({ nowMs: Date.parse('2026-12-06T00:00:00Z') }));
+  assert.strictEqual(dues.length, 2);
+  for (const d of dues) {
+    assert.deepStrictEqual(d.channels, ['wa']);
+  }
 });
 
 test('opted-out / no-consent / cancelled rows are skipped by runPass', async () => {

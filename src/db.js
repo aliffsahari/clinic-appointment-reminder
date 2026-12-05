@@ -34,6 +34,10 @@ CREATE TABLE IF NOT EXISTS appointments (
   remind_day_of INTEGER NOT NULL DEFAULT 0,
   day_before_sent_at TEXT,
   day_of_sent_at TEXT,
+  wa_day_before_sent_at TEXT,
+  wa_day_of_sent_at TEXT,
+  email_day_before_sent_at TEXT,
+  email_day_of_sent_at TEXT,
   confirmed_by TEXT,
   confirmed_at TEXT,
   notes TEXT
@@ -90,10 +94,28 @@ class SqliteDb {
     this.db.exec(SCHEMA_SQLITE);
     // Migrations for databases created before a column existed. SQLite has
     // no ADD COLUMN IF NOT EXISTS, so check first. Safe to run repeatedly.
-    const cols = this.db.prepare('PRAGMA table_info(patients)').all().map((c) => c.name);
-    if (!cols.includes('email')) {
+    const pCols = this.db.prepare('PRAGMA table_info(patients)').all().map((c) => c.name);
+    if (!pCols.includes('email')) {
       this.db.exec('ALTER TABLE patients ADD COLUMN email TEXT');
     }
+    const cols = this.db.prepare('PRAGMA table_info(appointments)').all().map((c) => c.name);
+    for (const [col, after] of [
+      ['wa_day_before_sent_at', 'day_of_sent_at'],
+      ['wa_day_of_sent_at', 'wa_day_before_sent_at'],
+      ['email_day_before_sent_at', 'wa_day_of_sent_at'],
+      ['email_day_of_sent_at', 'email_day_before_sent_at'],
+    ]) {
+      if (!cols.includes(col)) {
+        this.db.exec(`ALTER TABLE appointments ADD COLUMN ${col} TEXT`);
+      }
+    }
+    // Legacy single-flag migration: copy old combined flags into the
+    // per-channel flags so existing rows keep their sent state for both.
+    this.db.exec(`UPDATE appointments SET
+      wa_day_before_sent_at = COALESCE(wa_day_before_sent_at, day_before_sent_at),
+      wa_day_of_sent_at = COALESCE(wa_day_of_sent_at, day_of_sent_at),
+      email_day_before_sent_at = COALESCE(email_day_before_sent_at, day_before_sent_at),
+      email_day_of_sent_at = COALESCE(email_day_of_sent_at, day_of_sent_at)`);
   }
 
   // NOTE: all methods are async so both adapters expose the IDENTICAL
@@ -251,18 +273,44 @@ class SqliteDb {
     );
   }
 
-  async markReminderSent(appointmentId, kind) {
-    const col = kind === 'day_before' ? 'day_before_sent_at' : 'day_of_sent_at';
-    this.db.prepare(`UPDATE appointments SET ${col} = ? WHERE id = ?`).run(new Date().toISOString(), appointmentId);
+  // Channel-aware flags: 'wa' and 'email' track each channel independently;
+  // the legacy combined flag is set when BOTH channels for that kind are done
+  // (or when only one channel applies, e.g. no email address).
+  async markReminderSent(appointmentId, kind, channel) {
+    const now = new Date().toISOString();
+    const ch = channel === 'email' ? 'email' : 'wa';
+    const chCol = `${ch}_${kind}_sent_at`;
+    if (ch === 'wa') {
+      // WhatsApp side is always applicable.
+      this.db.prepare(`UPDATE appointments SET ${chCol} = ? WHERE id = ?`).run(now, appointmentId);
+    } else {
+      this.db.prepare(`UPDATE appointments SET ${chCol} = ? WHERE id = ?`).run(now, appointmentId);
+    }
+    // Update combined flag if BOTH channels are done (or email not needed).
+    const row = this.db.prepare('SELECT email IS NOT NULL AS has_email FROM patients WHERE id = (SELECT patient_id FROM appointments WHERE id = ?)').get(appointmentId);
+    const appt = this.db.prepare(`SELECT wa_${kind}_sent_at, email_${kind}_sent_at FROM appointments WHERE id = ?`).get(appointmentId);
+    const waDone = !!appt[`wa_${kind}_sent_at`];
+    const emailDone = row && row.has_email ? !!appt[`email_${kind}_sent_at`] : true;
+    if (waDone && emailDone) {
+      const combined = kind === 'day_before' ? 'day_before_sent_at' : 'day_of_sent_at';
+      this.db.prepare(`UPDATE appointments SET ${combined} = ? WHERE id = ?`).run(now, appointmentId);
+    }
   }
 
-  reminderSentAt(appointment, kind) {
+  reminderSentAt(appointment, kind, channel) {
+    if (channel === 'wa' || channel === 'email') {
+      return appointment[`${channel}_${kind}_sent_at`] || null;
+    }
     return kind === 'day_before' ? appointment.day_before_sent_at : appointment.day_of_sent_at;
   }
 
   async clearReminderFlags(appointmentId) {
     this.db
-      .prepare('UPDATE appointments SET day_before_sent_at = NULL, day_of_sent_at = NULL WHERE id = ?')
+      .prepare(`UPDATE appointments SET
+        day_before_sent_at = NULL, day_of_sent_at = NULL,
+        wa_day_before_sent_at = NULL, wa_day_of_sent_at = NULL,
+        email_day_before_sent_at = NULL, email_day_of_sent_at = NULL
+        WHERE id = ?`)
       .run(appointmentId);
   }
 
@@ -376,7 +424,19 @@ class PostgresDb {
       remind_day_before BOOLEAN NOT NULL DEFAULT FALSE,
       remind_day_of BOOLEAN NOT NULL DEFAULT FALSE,
       day_before_sent_at TIMESTAMPTZ, day_of_sent_at TIMESTAMPTZ,
+      wa_day_before_sent_at TIMESTAMPTZ, wa_day_of_sent_at TIMESTAMPTZ,
+      email_day_before_sent_at TIMESTAMPTZ, email_day_of_sent_at TIMESTAMPTZ,
       confirmed_by TEXT, confirmed_at TIMESTAMPTZ, notes TEXT)`);
+    // Migrations: per-channel flags on pre-existing tables, plus backfill
+    // from the legacy combined flags so old rows keep their sent state.
+    for (const col of ['wa_day_before_sent_at', 'wa_day_of_sent_at', 'email_day_before_sent_at', 'email_day_of_sent_at']) {
+      await this.pool.query(`ALTER TABLE appointments ADD COLUMN IF NOT EXISTS ${col} TIMESTAMPTZ`).catch(() => {});
+    }
+    await this.pool.query(`UPDATE appointments SET
+      wa_day_before_sent_at = COALESCE(wa_day_before_sent_at, day_before_sent_at),
+      wa_day_of_sent_at = COALESCE(wa_day_of_sent_at, day_of_sent_at),
+      email_day_before_sent_at = COALESCE(email_day_before_sent_at, day_before_sent_at),
+      email_day_of_sent_at = COALESCE(email_day_of_sent_at, day_of_sent_at)`).catch(() => {});
     await this.pool.query('CREATE INDEX IF NOT EXISTS idx_appt_starts ON appointments(starts_at)');
     await this.pool.query(`CREATE TABLE IF NOT EXISTS message_log (
       id SERIAL PRIMARY KEY, appointment_id INTEGER, patient_id INTEGER,
@@ -502,17 +562,38 @@ class PostgresDb {
     return normaliseRows(r.rows);
   }
 
-  async markReminderSent(appointmentId, kind) {
-    const col = kind === 'day_before' ? 'day_before_sent_at' : 'day_of_sent_at';
-    await this.#q(`UPDATE appointments SET ${col} = $1 WHERE id = $2`, [new Date().toISOString(), appointmentId]);
+  async markReminderSent(appointmentId, kind, channel) {
+    const now = new Date().toISOString();
+    const ch = channel === 'email' ? 'email' : 'wa';
+    const chCol = `${ch}_${kind}_sent_at`;
+    await this.#q(`UPDATE appointments SET ${chCol} = $1 WHERE id = $2`, [now, appointmentId]);
+    // Combined flag when BOTH channels are done (or email not needed).
+    const r = await this.#q(
+      `SELECT a.wa_day_before_sent_at, a.wa_day_of_sent_at,
+              a.email_day_before_sent_at, a.email_day_of_sent_at, p.email IS NOT NULL AS has_email
+       FROM appointments a JOIN patients p ON p.id = a.patient_id WHERE a.id = $1`, [appointmentId]);
+    const row = r.rows[0];
+    const waDone = row ? !!row[`wa_${kind}_sent_at`] : false;
+    const emailDone = row ? (row.has_email ? !!row[`email_${kind}_sent_at`] : true) : false;
+    if (waDone && emailDone) {
+      const combined = kind === 'day_before' ? 'day_before_sent_at' : 'day_of_sent_at';
+      await this.#q(`UPDATE appointments SET ${combined} = $1 WHERE id = $2`, [now, appointmentId]);
+    }
   }
 
-  reminderSentAt(appointment, kind) {
+  reminderSentAt(appointment, kind, channel) {
+    if (channel === 'wa' || channel === 'email') {
+      return appointment[`${channel}_${kind}_sent_at`] || null;
+    }
     return kind === 'day_before' ? appointment.day_before_sent_at : appointment.day_of_sent_at;
   }
 
   async clearReminderFlags(appointmentId) {
-    await this.#q('UPDATE appointments SET day_before_sent_at = NULL, day_of_sent_at = NULL WHERE id = $1', [appointmentId]);
+    await this.#q(`UPDATE appointments SET
+      day_before_sent_at = NULL, day_of_sent_at = NULL,
+      wa_day_before_sent_at = NULL, wa_day_of_sent_at = NULL,
+      email_day_before_sent_at = NULL, email_day_of_sent_at = NULL
+      WHERE id = $1`, [appointmentId]);
   }
 
   async countAll() {

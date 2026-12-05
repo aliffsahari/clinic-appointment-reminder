@@ -14,7 +14,11 @@ const { dayBeforeDueIso, dayOfDueIso, isDue, utcIsoToMyt } = require('./timeutil
 const { render } = require('./templates');
 
 // Compute which reminders are due for one appointment row at time nowMs.
-// Pure function; no I/O. Returns [{ kind, message }].
+// Pure function; no I/O. Returns [{ kind, message, channels }] where channels
+// lists which channels still need sending: ['wa', 'email'] (email only when
+// the patient has an address). A channel drops out once its per-channel flag
+// is set, so e.g. after the email fires automatically the WhatsApp reminder
+// stays in the staff "To remind" list until staff tap it.
 function computeDueReminders(appointment, opts) {
   const out = [];
   const now = opts.nowMs;
@@ -31,25 +35,40 @@ function computeDueReminders(appointment, opts) {
     day: null,
   };
 
-  if (appointment.remind_day_before && !appointment.day_before_sent_at) {
-    const due = dayBeforeDueIso(appointment.starts_at, opts.dayBeforeClockTime);
-    if (isDue(due, now)) {
-      out.push({
-        kind: 'day_before',
-        template: 'reminder_day_before',
-        message: render(opts.templates.reminder_day_before[opts.lang || 'ms'], common),
-      });
+  const pendingChannels = (kind) => {
+    const channels = [];
+    if (!appointment[`wa_${kind}_sent_at`]) channels.push('wa');
+    if (appointment.email && !appointment[`email_${kind}_sent_at`]) channels.push('email');
+    return channels;
+  };
+
+  if (appointment.remind_day_before) {
+    const channels = pendingChannels('day_before');
+    if (channels.length) {
+      const due = dayBeforeDueIso(appointment.starts_at, opts.dayBeforeClockTime);
+      if (isDue(due, now)) {
+        out.push({
+          kind: 'day_before',
+          template: 'reminder_day_before',
+          channels,
+          message: render(opts.templates.reminder_day_before[opts.lang || 'ms'], common),
+        });
+      }
     }
   }
 
-  if (appointment.remind_day_of && !appointment.day_of_sent_at) {
-    const due = dayOfDueIso(appointment.starts_at, opts.dayOfHoursBefore);
-    if (isDue(due, now)) {
-      out.push({
-        kind: 'day_of',
-        template: 'reminder_day_of',
-        message: render(opts.templates.reminder_day_of[opts.lang || 'ms'], common),
-      });
+  if (appointment.remind_day_of) {
+    const channels = pendingChannels('day_of');
+    if (channels.length) {
+      const due = dayOfDueIso(appointment.starts_at, opts.dayOfHoursBefore);
+      if (isDue(due, now)) {
+        out.push({
+          kind: 'day_of',
+          template: 'reminder_day_of',
+          channels,
+          message: render(opts.templates.reminder_day_of[opts.lang || 'ms'], common),
+        });
+      }
     }
   }
 
@@ -58,6 +77,8 @@ function computeDueReminders(appointment, opts) {
 
 // Run one scheduler pass over all candidates. Returns a summary.
 // Per-row isolation: one bad appointment row can never break the whole pass.
+// Channels are independent: email sends here automatically; WhatsApp in
+// click mode is queued for staff (its flag only sets when staff act).
 async function runPass(db, sender, opts) {
   const nowMs = opts.nowMs ?? Date.now();
   const nowIso = new Date(nowMs).toISOString();
@@ -74,45 +95,70 @@ async function runPass(db, sender, opts) {
       }
       const dues = computeDueReminders(appt, opts);
       for (const d of dues) {
-        // Idempotency: re-check sent flag immediately before marking.
-        const fresh = await db.getAppointment(appt.id);
-        if (db.reminderSentAt(fresh, d.kind)) {
-          skipped.push({ id: appt.id, kind: d.kind, reason: 'already_sent' });
-          continue;
-        }
-        const result = await sender.send({
-          appointmentId: appt.id,
-          patientId: appt.patient_id,
-          phone: appt.phone,
-          message: d.message,
-          template: d.template,
-        });
-        if (result.ok) {
-          await db.markReminderSent(appt.id, d.kind);
-          sent.push({ id: appt.id, kind: d.kind, mode: result.mode });
-          // Optional parallel email (independent channel; failure doesn't
-          // affect the WhatsApp flow). Sent after the WhatsApp-side marking
-          // so email errors can never block or duplicate the main flow.
-          if (opts.emailSender && appt.email) {
-            try {
-              await opts.emailSender.send({
-                patientId: appt.patient_id,
-                to: appt.email,
-                subject: 'Peringatan temujanji — ' + (opts.clinicName || 'Klinik'),
-                text: d.message,
-              });
-            } catch (e2) { /* logged inside EmailSender */ }
+        // EMAIL channel: automatic. Idempotency: re-check flag before marking.
+        if (d.channels.includes('email') && opts.emailSender && appt.email) {
+          const fresh = await db.getAppointment(appt.id);
+          if (!db.reminderSentAt(fresh, d.kind, 'email')) {
+            const em = await opts.emailSender.send({
+              patientId: appt.patient_id,
+              to: appt.email,
+              subject: 'Peringatan temujanji — ' + (opts.clinicName || 'Klinik'),
+              text: d.message,
+            });
+            if (em.ok) {
+              await db.markReminderSent(appt.id, d.kind, 'email');
+              sent.push({ id: appt.id, kind: d.kind, channel: 'email', mode: em.mode });
+            } else {
+              skipped.push({ id: appt.id, kind: d.kind, channel: 'email', reason: em.error });
+            }
+          } else {
+            skipped.push({ id: appt.id, kind: d.kind, channel: 'email', reason: 'already_sent' });
           }
-        } else {
-          await db.logMessage({
-            appointment_id: appt.id,
-            patient_id: appt.patient_id,
-            template: d.template,
-            mode: sender.mode,
-            status: 'error',
-            error: result.error,
-          });
-          skipped.push({ id: appt.id, kind: d.kind, reason: result.error });
+        }
+
+        // WHATSAPP channel: dryrun logs it and marks the WA flag; click mode
+        // only queues it for staff (the pending list / "Tanda dihantar"
+        // button sets the flag). cloudapi sends directly.
+        if (d.channels.includes('wa')) {
+          const fresh = await db.getAppointment(appt.id);
+          if (db.reminderSentAt(fresh, d.kind, 'wa')) {
+            skipped.push({ id: appt.id, kind: d.kind, channel: 'wa', reason: 'already_sent' });
+            continue;
+          }
+          if (sender.mode === 'click') {
+            // Queued for staff: log the queue event; the flag is NOT set —
+            // the item stays in "Peringatan perlu dihantar" until staff act.
+            await db.logMessage({
+              appointment_id: appt.id,
+              patient_id: appt.patient_id,
+              template: d.template,
+              mode: 'click',
+              status: 'queued_for_click',
+            });
+            sent.push({ id: appt.id, kind: d.kind, channel: 'wa', mode: 'click', queued: true });
+          } else {
+            const result = await sender.send({
+              appointmentId: appt.id,
+              patientId: appt.patient_id,
+              phone: appt.phone,
+              message: d.message,
+              template: d.template,
+            });
+            if (result.ok) {
+              await db.markReminderSent(appt.id, d.kind, 'wa');
+              sent.push({ id: appt.id, kind: d.kind, channel: 'wa', mode: result.mode });
+            } else {
+              await db.logMessage({
+                appointment_id: appt.id,
+                patient_id: appt.patient_id,
+                template: d.template,
+                mode: sender.mode,
+                status: 'error',
+                error: result.error,
+              });
+              skipped.push({ id: appt.id, kind: d.kind, channel: 'wa', reason: result.error });
+            }
+          }
         }
       }
     } catch (rowErr) {
