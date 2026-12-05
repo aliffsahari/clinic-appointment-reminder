@@ -131,27 +131,34 @@ const cronLimiter = rateLimit({
 // pass. Auth = Bearer CRON_SECRET in the Authorization header (never in the
 // URL, so it can't leak into logs). Response is counts only — no patient
 // data. The in-process pass lock prevents overlap with the boot/cron passes.
-app.post('/internal/run-reminders', cronLimiter, async (req, res) => {
-  const token = (req.get('authorization') || '').replace(/^Bearer /, '');
-  const expected = process.env.CRON_SECRET || '';
-  if (!expected || token.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(token), Buffer.from(expected))) {
-    return res.sendStatus(401);
+app.post('/internal/run-reminders', cronLimiter, async (req, res, next) => {
+  try {
+    const token = (req.get('authorization') || '').replace(/^Bearer /, '');
+    const expected = process.env.CRON_SECRET || '';
+    if (!expected || token.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(token), Buffer.from(expected))) {
+      return res.sendStatus(401);
+    }
+    const { runPassLocked, passIsRunning } = require('./reminders');
+    if (passIsRunning()) return res.status(202).json({ ok: true, status: 'already_running' });
+    const result = await runPassLocked(db, sender, {
+      nowMs: Date.now(),
+      clinicName: CONFIG.clinicName,
+      clinicAddress: CONFIG.clinicAddress,
+      templates: messages,
+      dayBeforeClockTime: CONFIG.dayBeforeClockTime,
+      dayOfHoursBefore: CONFIG.dayOfHoursBefore,
+      lang: 'ms',
+      emailSender,
+    });
+    if (!result) return res.status(202).json({ ok: true, status: 'already_running' });
+    // Counts only — never patient data.
+    res.json({ ok: true, candidates: result.candidates, sent: result.sentCount, skipped: result.skipped.length });
+  } catch (e) {
+    // A pass error must respond small and clean — cron services cap response
+    // sizes, and an unsent response looks like a hang/crash to them.
+    console.error('[webhook] pass failed:', e.stack || e.message);
+    res.status(500).json({ ok: false, error: String(e.message || e).slice(0, 200) });
   }
-  const { runPassLocked, passIsRunning } = require('./reminders');
-  if (passIsRunning()) return res.status(202).json({ ok: true, status: 'already_running' });
-  const result = await runPassLocked(db, sender, {
-    nowMs: Date.now(),
-    clinicName: CONFIG.clinicName,
-    clinicAddress: CONFIG.clinicAddress,
-    templates: messages,
-    dayBeforeClockTime: CONFIG.dayBeforeClockTime,
-    dayOfHoursBefore: CONFIG.dayOfHoursBefore,
-    lang: 'ms',
-    emailSender,
-  });
-  if (!result) return res.status(202).json({ ok: true, status: 'already_running' });
-  // Counts only — never patient data.
-  res.json({ ok: true, candidates: result.candidates, sent: result.sentCount, skipped: result.skipped.length });
 });
 
 const loginLimiter = rateLimit({
