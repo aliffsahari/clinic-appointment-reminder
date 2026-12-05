@@ -265,6 +265,11 @@
   fetch('/health').then(function (r) { return r.json(); }).then(function (h) {
     if (h.demo) {
       document.getElementById('demoStrip').hidden = false;
+      // Show judges the email quota so the cap is transparent.
+      if (h.emailQuota) {
+        document.getElementById('emailQuota').textContent =
+          'Emel demo: ' + h.emailQuota.used + '/' + h.emailQuota.limit + ' sejam digunakan';
+      }
       function wire(btnId, hours) {
         var btn = document.getElementById(btnId);
         if (!btn) return;

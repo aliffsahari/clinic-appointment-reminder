@@ -26,6 +26,31 @@ class EmailSender {
     this._transport = null;
     // Injectable fetch for tests (mocked HTTP). Never a real send in tests.
     this._fetch = env.__testFetch || globalThis.fetch.bind(globalThis);
+
+    // Demo quota guard: on public demo instances (DEMO_MODE=true), cap real
+    // email sends per hour so abuse can't burn the Brevo free-tier quota
+    // (300/day). Judges see the cap in /health and in the 429 response;
+    // quota-exhausted sends are logged as 'demo_quota_exceeded'.
+    this.demoMode = String(env.DEMO_MODE || 'false') === 'true';
+    this.demoEmailLimit = this.demoMode ? Number(env.DEMO_EMAIL_LIMIT || 20) : Infinity;
+    this._sentWindowStart = Date.now();
+    this._sentThisWindow = 0;
+  }
+
+  _quotaState() {
+    // Rolling 1-hour window.
+    if (Date.now() - this._sentWindowStart >= 3600000) {
+      this._sentWindowStart = Date.now();
+      this._sentThisWindow = 0;
+    }
+    return { used: this._sentThisWindow, limit: this.demoEmailLimit, remaining: Math.max(0, this.demoEmailLimit - this._sentThisWindow) };
+  }
+
+  quotaInfo() {
+    // Public snapshot for /health and the UI: judges can see the cap.
+    if (!this.demoMode) return null;
+    const s = this._quotaState();
+    return { demoLimit: true, used: s.used, limit: s.limit, remaining: s.remaining, window: '1 hour' };
   }
 
   transport() {
@@ -76,9 +101,24 @@ class EmailSender {
       });
       return { ok: true, mode: 'logged' };
     }
+    // Demo quota check (only real sends count against the cap).
+    if (this.demoMode) {
+      const q = this._quotaState();
+      if (q.remaining <= 0) {
+        this.db.logMessage({
+          patient_id: patientId,
+          template: 'email:' + subject,
+          mode: this.mode,
+          status: 'demo_quota_exceeded',
+          error: `demo limit ${q.limit} emails/hour reached`,
+        });
+        return { ok: false, error: 'demo_email_quota_exceeded' };
+      }
+    }
     try {
       if (this.mode === 'brevo') {
         await this.sendBrevo({ patientId, to, subject, text });
+        if (this.demoMode) this._sentThisWindow++;
         this.db.logMessage({
           patient_id: patientId,
           template: 'email:' + subject,
@@ -94,6 +134,7 @@ class EmailSender {
         subject,
         text,
       });
+      if (this.demoMode) this._sentThisWindow++;
       this.db.logMessage({
         patient_id: patientId,
         template: 'email:' + subject,

@@ -130,3 +130,46 @@ test('email sender: Brevo takes precedence over SMTP when both configured', asyn
   const r = await sender.send({ patientId: 1, to: 'a@b.com', subject: 'S', text: 'x' });
   assert.strictEqual(r.mode, 'brevo');
 });
+
+test('demo quota: sends succeed under the limit, then 429-style refusal', async () => {
+  const db = fakeDb();
+  let fetches = 0;
+  const sender = new EmailSender(db, {
+    BREVO_API_KEY: 'xkeysib-demo',
+    DEMO_MODE: 'true',
+    DEMO_EMAIL_LIMIT: '3',
+    __testFetch: async () => { fetches++; return { ok: true, json: async () => ({}) }; },
+  });
+  assert.strictEqual(sender.demoMode, true);
+  assert.strictEqual(sender.demoEmailLimit, 3);
+  // 3 sends succeed
+  for (let i = 0; i < 3; i++) {
+    const r = await sender.send({ patientId: 1, to: 'a@b.com', subject: 'S', text: 'x' });
+    assert.strictEqual(r.ok, true, 'send ' + i);
+  }
+  assert.strictEqual(fetches, 3);
+  // 4th is refused with quota error, logged as demo_quota_exceeded, no HTTP call
+  const r4 = await sender.send({ patientId: 1, to: 'a@b.com', subject: 'S', text: 'x' });
+  assert.strictEqual(r4.ok, false);
+  assert.strictEqual(r4.error, 'demo_email_quota_exceeded');
+  assert.strictEqual(fetches, 3);
+  assert.strictEqual(db.log[3].status, 'demo_quota_exceeded');
+  // quotaInfo reflects usage for /health
+  assert.deepStrictEqual(sender.quotaInfo(), { demoLimit: true, used: 3, limit: 3, remaining: 0, window: '1 hour' });
+});
+
+test('demo quota: quota does not apply to non-demo instances', async () => {
+  const db = fakeDb();
+  const sender = new EmailSender(db, {
+    BREVO_API_KEY: 'xkeysib-pilot',
+    DEMO_MODE: 'false',
+    DEMO_EMAIL_LIMIT: '1',
+    __testFetch: async () => ({ ok: true, json: async () => ({}) }),
+  });
+  assert.strictEqual(sender.demoMode, false);
+  for (let i = 0; i < 5; i++) {
+    const r = await sender.send({ patientId: 1, to: 'a@b.com', subject: 'S', text: 'x' });
+    assert.strictEqual(r.ok, true);
+  }
+  assert.strictEqual(sender.quotaInfo(), null);
+});

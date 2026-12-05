@@ -66,4 +66,4 @@ The demo instance auto-reseeds fake data on every deploy. To reset between takes
 
 ## What to say about email
 
-Email reminders are real and automatic (sent via Brevo when SMTP/API is configured) — on the *pilot*. The demo logs them to the outbox instead so judges can't trigger real sends. One sentence covers it.
+Email reminders are real and automatic (sent via Brevo when configured). **On the pilot** they go to real patients; **on the demo** they also send for real, but with a transparent cap (20/hour, shown live on the dashboard: "Emel demo: X/20 sejam digunakan") so quota abuse can't happen. Mention it once — it demonstrates thoughtful engineering, not a limitation.

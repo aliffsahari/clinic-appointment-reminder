@@ -155,7 +155,15 @@ app.get('/', (req, res) => res.redirect('/book'));
 
 app.get('/health', (req, res) => {
   // 2) DB-free: answers instantly even while Neon is waking up.
-  res.json({ ok: true, mode: sender.mode, demo: CONFIG.demoMode, email: emailSender.configured ? emailSender.mode : 'logged', time: new Date().toISOString() });
+  res.json({
+    ok: true,
+    mode: sender.mode,
+    demo: CONFIG.demoMode,
+    email: emailSender.configured ? emailSender.mode : 'logged',
+    // Demo instances surface the email quota so judges know the cap.
+    emailQuota: emailSender.quotaInfo(),
+    time: new Date().toISOString(),
+  });
 });
 
 app.get('/book', (req, res) => {
