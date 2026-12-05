@@ -247,10 +247,36 @@ class SqliteDb {
 class PostgresDb {
   constructor(databaseUrl) {
     const { Pool } = require('pg');
-    this.pool = new Pool({ connectionString: databaseUrl });
-    // Schema created in async init(); constructor stays sync to match the
-    // interface. Call await db.init() once at startup.
-    this.ready = this._init();
+    // Neon free tier suspends idle compute; the first connection after a
+    // pause can take several seconds (or hiccup). Tune the pool for that:
+    // generous connection timeout, statement timeout guard, and keep-alive
+    // pings via an idle timeout just under Neon's 5-minute suspend window.
+    this.pool = new Pool({
+      connectionString: databaseUrl,
+      connectionTimeoutMillis: 30000,
+      idleTimeoutMillis: 240000,
+      max: 5,
+      statement_timeout: 15000,
+    });
+    // Retry schema init a few times: on a cold Neon the very first query can
+    // fail while compute wakes up. The server must not crash-loop on that.
+    this.ready = this._initWithRetry();
+  }
+
+  async _initWithRetry(attempts = 5) {
+    let lastErr;
+    for (let i = 1; i <= attempts; i++) {
+      try {
+        await this._init();
+        if (i > 1) console.log(`[db] connected after ${i} attempt(s)`);
+        return;
+      } catch (e) {
+        lastErr = e;
+        console.warn(`[db] init attempt ${i}/${attempts} failed: ${e.message}; retrying in 2s...`);
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+    }
+    throw lastErr;
   }
 
   async _init() {
