@@ -124,6 +124,30 @@ async function runPass(db, sender, opts) {
   return { candidates: candidates.length, sentCount: sent.length, sent, skipped };
 }
 
+// In-process pass lock: boot catch-up, cron ticks, and the external webhook
+// can all fire within seconds of each other (every cold wake triggers the
+// boot pass AND the webhook request that caused the wake). Without a lock,
+// concurrent passes can both pass the "not sent" check before either marks
+// it — duplicate emails on many wakes. WEB_CONCURRENCY=1 means one process,
+// so a module-level flag is sufficient. Skipped passes return null.
+let _passRunning = false;
+
+function passIsRunning() {
+  return _passRunning;
+}
+
+async function runPassLocked(db, sender, opts) {
+  if (_passRunning) return null;
+  _passRunning = true;
+  try {
+    const result = await runPass(db, sender, opts);
+    console.log(`[reminders] pass ok due=${result.candidates} sent=${result.sentCount} skipped=${result.skipped.length}`);
+    return result;
+  } finally {
+    _passRunning = false;
+  }
+}
+
 function startScheduler(db, sender, opts) {
   const cron = require('node-cron');
   // Interval configurable via SCHEDULER_MINUTES. Default 15 so Neon free
@@ -133,10 +157,13 @@ function startScheduler(db, sender, opts) {
   const minutes = Math.max(1, Math.min(59, Number(process.env.SCHEDULER_MINUTES || 15)));
   const expr = `*/${minutes} * * * *`;
   const task = cron.schedule(expr, () => {
-    runPass(db, sender, opts).catch((e) => console.error('[scheduler] pass failed:', e.message));
+    runPassLocked(db, sender, opts).catch((e) => console.error('[scheduler] pass failed:', e.message));
   });
-  console.log(`[scheduler] running every ${minutes} min (SCHEDULER_MINUTES)`);
+  // Boot catch-up: run one pass immediately so reminders due while the
+  // instance was asleep are sent on wake, not at the next cron tick.
+  runPassLocked(db, sender, opts).catch((e) => console.error('[scheduler] boot pass failed:', e.message));
+  console.log(`[scheduler] running every ${minutes} min (SCHEDULER_MINUTES) + boot catch-up pass`);
   return task;
 }
 
-module.exports = { computeDueReminders, runPass, startScheduler };
+module.exports = { computeDueReminders, runPass, runPassLocked, passIsRunning, startScheduler };

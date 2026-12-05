@@ -108,10 +108,50 @@ app.use((req, res, next) => {
   res.locals.csrf = req.session.csrf;
   const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
   if (safeMethods.has(req.method)) return next();
+  // Token-authenticated endpoints with no session cookie to abuse:
+  // the patient change request (HMAC link token) and the cron webhook
+  // (Bearer CRON_SECRET, no session, CSRF is meaningless there).
   if (req.path === '/api/change-request') return next();
+  if (req.path === '/internal/run-reminders') return next();
   const token = req.body?._csrf || req.get('x-csrf-token');
   if (token && token === req.session.csrf) return next();
   res.status(403).send('CSRF token missing or invalid');
+});
+
+// Rate limit for the cron webhook: tight window, generous enough for the
+// 30-minute external schedule plus retries.
+const cronLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+// External cron webhook (POST-only): wakes the instance and runs a reminder
+// pass. Auth = Bearer CRON_SECRET in the Authorization header (never in the
+// URL, so it can't leak into logs). Response is counts only — no patient
+// data. The in-process pass lock prevents overlap with the boot/cron passes.
+app.post('/internal/run-reminders', cronLimiter, async (req, res) => {
+  const token = (req.get('authorization') || '').replace(/^Bearer /, '');
+  const expected = process.env.CRON_SECRET || '';
+  if (!expected || token.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(token), Buffer.from(expected))) {
+    return res.sendStatus(401);
+  }
+  const { runPassLocked, passIsRunning } = require('./reminders');
+  if (passIsRunning()) return res.status(202).json({ ok: true, status: 'already_running' });
+  const result = await runPassLocked(db, sender, {
+    nowMs: Date.now(),
+    clinicName: CONFIG.clinicName,
+    clinicAddress: CONFIG.clinicAddress,
+    templates: messages,
+    dayBeforeClockTime: CONFIG.dayBeforeClockTime,
+    dayOfHoursBefore: CONFIG.dayOfHoursBefore,
+    lang: 'ms',
+    emailSender,
+  });
+  if (!result) return res.status(202).json({ ok: true, status: 'already_running' });
+  // Counts only — never patient data.
+  res.json({ ok: true, candidates: result.candidates, sent: result.sentCount, skipped: result.skipped.length });
 });
 
 const loginLimiter = rateLimit({
