@@ -77,6 +77,67 @@ app.use(
 );
 app.use(express.urlencoded({ extended: false, limit: '64kb' }));
 app.use(express.json({ limit: '64kb' }));
+
+// ----- cron webhook (mounted FIRST: before helmet/session/CSRF/static) -----
+// External services (cron-job.org) POST here every 30 min to wake the
+// instance and run a reminder pass. Auth = Bearer CRON_SECRET header.
+// Responses are ALWAYS empty bodies (204/202/401/500) with no session
+// cookies: cron services cap total response size and previously failed on
+// the cookie-header bloat ("output too large"). Never returns HTML for
+// /internal/* paths.
+const cronLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 5,
+  standardHeaders: false,
+  legacyHeaders: false,
+});
+
+app.post('/internal/run-reminders', cronLimiter, async (req, res) => {
+  const t0 = Date.now();
+  let status = 500;
+  let due = 0;
+  let sent = 0;
+  try {
+    const token = (req.get('authorization') || '').replace(/^Bearer /, '');
+    const expected = process.env.CRON_SECRET || '';
+    if (!expected || token.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(token), Buffer.from(expected))) {
+      status = 401;
+      return res.status(401).end();
+    }
+    const { runPassLocked, passIsRunning } = require('./reminders');
+    if (passIsRunning()) {
+      status = 202;
+      return res.status(202).end();
+    }
+    const result = await runPassLocked(db, sender, {
+      nowMs: Date.now(),
+      clinicName: CONFIG.clinicName,
+      clinicAddress: CONFIG.clinicAddress,
+      templates: messages,
+      dayBeforeClockTime: CONFIG.dayBeforeClockTime,
+      dayOfHoursBefore: CONFIG.dayOfHoursBefore,
+      lang: 'ms',
+      emailSender,
+    });
+    if (!result) {
+      status = 202;
+      return res.status(202).end();
+    }
+    due = result.candidates;
+    sent = result.sentCount;
+    status = 204;
+    return res.status(204).end();
+  } catch (e) {
+    console.error('[webhook] pass failed:', e.stack || e.message);
+    status = 500;
+    res.status(500).end();
+  } finally {
+    // One line per call: status, duration, pass counts. Never the token,
+    // never patient data.
+    console.log(`[webhook] run-reminders status=${status} ms=${Date.now() - t0} due=${due} sent=${sent}`);
+  }
+});
+
 app.use(
   cookieSession({
     name: 'clinic.sid',
@@ -109,56 +170,12 @@ app.use((req, res, next) => {
   const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
   if (safeMethods.has(req.method)) return next();
   // Token-authenticated endpoints with no session cookie to abuse:
-  // the patient change request (HMAC link token) and the cron webhook
-  // (Bearer CRON_SECRET, no session, CSRF is meaningless there).
+  // the patient change request (HMAC link token). The cron webhook is
+  // mounted before this middleware entirely.
   if (req.path === '/api/change-request') return next();
-  if (req.path === '/internal/run-reminders') return next();
   const token = req.body?._csrf || req.get('x-csrf-token');
   if (token && token === req.session.csrf) return next();
   res.status(403).send('CSRF token missing or invalid');
-});
-
-// Rate limit for the cron webhook: tight window, generous enough for the
-// 30-minute external schedule plus retries.
-const cronLimiter = rateLimit({
-  windowMs: 60 * 1000,
-  max: 5,
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-
-// External cron webhook (POST-only): wakes the instance and runs a reminder
-// pass. Auth = Bearer CRON_SECRET in the Authorization header (never in the
-// URL, so it can't leak into logs). Response is counts only — no patient
-// data. The in-process pass lock prevents overlap with the boot/cron passes.
-app.post('/internal/run-reminders', cronLimiter, async (req, res, next) => {
-  try {
-    const token = (req.get('authorization') || '').replace(/^Bearer /, '');
-    const expected = process.env.CRON_SECRET || '';
-    if (!expected || token.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(token), Buffer.from(expected))) {
-      return res.sendStatus(401);
-    }
-    const { runPassLocked, passIsRunning } = require('./reminders');
-    if (passIsRunning()) return res.status(202).json({ ok: true, status: 'already_running' });
-    const result = await runPassLocked(db, sender, {
-      nowMs: Date.now(),
-      clinicName: CONFIG.clinicName,
-      clinicAddress: CONFIG.clinicAddress,
-      templates: messages,
-      dayBeforeClockTime: CONFIG.dayBeforeClockTime,
-      dayOfHoursBefore: CONFIG.dayOfHoursBefore,
-      lang: 'ms',
-      emailSender,
-    });
-    if (!result) return res.status(202).json({ ok: true, status: 'already_running' });
-    // Counts only — never patient data.
-    res.json({ ok: true, candidates: result.candidates, sent: result.sentCount, skipped: result.skipped.length });
-  } catch (e) {
-    // A pass error must respond small and clean — cron services cap response
-    // sizes, and an unsent response looks like a hang/crash to them.
-    console.error('[webhook] pass failed:', e.stack || e.message);
-    res.status(500).json({ ok: false, error: String(e.message || e).slice(0, 200) });
-  }
 });
 
 const loginLimiter = rateLimit({
@@ -741,6 +758,12 @@ app.use((req, res) => res.status(404).send('Not found'));
 
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
+  // /internal/* paths (cron webhook) NEVER get HTML: cron services cap
+  // response sizes; empty-body status codes only.
+  if (req.path.startsWith('/internal/')) {
+    console.error('[internal-error]', err.stack || err.message);
+    return res.status(500).end();
+  }
   const isDbError = /connection|terminated|timeout|ECONN|idle client/i.test(err?.message || '') ||
     ['ECONNREFUSED', 'ETIMEDOUT', 'ECONNRESET', 'EPIPE', 'ENOTFOUND'].includes(err?.code);
   if (isDbError) {

@@ -79,21 +79,32 @@ function computeDueReminders(appointment, opts) {
 // Per-row isolation: one bad appointment row can never break the whole pass.
 // Channels are independent: email sends here automatically; WhatsApp in
 // click mode is queued for staff (its flag only sets when staff act).
+// `reasonCounts` aggregates why due items were NOT sent (no personal data):
+// awaiting_staff_click / no_email / already_sent / not_due / provider_error.
 async function runPass(db, sender, opts) {
   const nowMs = opts.nowMs ?? Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const candidates = await db.listCandidates(nowIso);
   const sent = [];
   const skipped = [];
+  const reasonCounts = {};
+
+  const bump = (reason) => { reasonCounts[reason] = (reasonCounts[reason] || 0) + 1; };
 
   for (const appt of candidates) {
     try {
       // Overdue guard: only send if the appointment is still in the future.
       if (new Date(appt.starts_at).getTime() <= nowMs) {
         skipped.push({ id: appt.id, reason: 'appointment_in_past' });
+        bump('appointment_in_past');
         continue;
       }
       const dues = computeDueReminders(appt, opts);
+      if (dues.length === 0) {
+        // Candidate with nothing pending: all channel flags set (e.g.
+        // WhatsApp sent + email sent) — expected, logged for visibility.
+        bump('all_channels_done');
+      }
       for (const d of dues) {
         // EMAIL channel: automatic. Idempotency: re-check flag before marking.
         if (d.channels.includes('email') && opts.emailSender && appt.email) {
@@ -110,9 +121,11 @@ async function runPass(db, sender, opts) {
               sent.push({ id: appt.id, kind: d.kind, channel: 'email', mode: em.mode });
             } else {
               skipped.push({ id: appt.id, kind: d.kind, channel: 'email', reason: em.error });
+              bump('provider_error');
             }
           } else {
             skipped.push({ id: appt.id, kind: d.kind, channel: 'email', reason: 'already_sent' });
+            bump('already_sent');
           }
         }
 
@@ -123,6 +136,7 @@ async function runPass(db, sender, opts) {
           const fresh = await db.getAppointment(appt.id);
           if (db.reminderSentAt(fresh, d.kind, 'wa')) {
             skipped.push({ id: appt.id, kind: d.kind, channel: 'wa', reason: 'already_sent' });
+            bump('already_sent');
             continue;
           }
           if (sender.mode === 'click') {
@@ -136,6 +150,7 @@ async function runPass(db, sender, opts) {
               status: 'queued_for_click',
             });
             sent.push({ id: appt.id, kind: d.kind, channel: 'wa', mode: 'click', queued: true });
+            bump('awaiting_staff_click');
           } else {
             const result = await sender.send({
               appointmentId: appt.id,
@@ -157,6 +172,7 @@ async function runPass(db, sender, opts) {
                 error: result.error,
               });
               skipped.push({ id: appt.id, kind: d.kind, channel: 'wa', reason: result.error });
+              bump('provider_error');
             }
           }
         }
@@ -164,10 +180,11 @@ async function runPass(db, sender, opts) {
     } catch (rowErr) {
       console.error(`[scheduler] appointment ${appt?.id} failed, continuing:`, rowErr.message);
       skipped.push({ id: appt?.id, reason: 'row_error: ' + rowErr.message });
+      bump('row_error');
     }
   }
 
-  return { candidates: candidates.length, sentCount: sent.length, sent, skipped };
+  return { candidates: candidates.length, sentCount: sent.length, sent, skipped, reasonCounts };
 }
 
 // In-process pass lock: boot catch-up, cron ticks, and the external webhook
@@ -187,7 +204,11 @@ async function runPassLocked(db, sender, opts) {
   _passRunning = true;
   try {
     const result = await runPass(db, sender, opts);
-    console.log(`[reminders] pass ok due=${result.candidates} sent=${result.sentCount} skipped=${result.skipped.length}`);
+    // Reason counts make "due=3 sent=0" self-explanatory in the logs —
+    // e.g. all_channels_done (nothing left), awaiting_staff_click (WA queue).
+    const reasons = Object.entries(result.reasonCounts || {})
+      .map(([k, v]) => `${k}=${v}`).join(' ');
+    console.log(`[reminders] pass ok due=${result.candidates} sent=${result.sentCount} skipped=${result.skipped.length}${reasons ? ' (' + reasons + ')' : ''}`);
     return result;
   } finally {
     _passRunning = false;

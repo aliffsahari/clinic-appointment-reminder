@@ -1,6 +1,7 @@
 'use strict';
 
-// Tests for the cron webhook: auth, lock, counts-only response.
+// Tests for the cron webhook: auth, lock, EMPTY bodies (204/202/401/500),
+// and never HTML regardless of Accept header.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -18,65 +19,59 @@ const { app } = require('../src/server');
 const server = app.listen(0);
 
 const base = () => `http://127.0.0.1:${server.address().port}`;
+const AUTH = { Authorization: 'Bearer test-cron-secret-0123456789abcdef' };
 
-test('cron webhook: POST without auth is 401', async () => {
+test('cron webhook: POST without auth is 401 with EMPTY body', async () => {
   const res = await fetch(base() + '/internal/run-reminders', { method: 'POST' });
   assert.strictEqual(res.status, 401);
+  const body = await res.text();
+  assert.strictEqual(body.length, 0, `expected empty body, got "${body.slice(0, 50)}"`);
 });
 
-test('cron webhook: POST with wrong Bearer token is 401', async () => {
+test('cron webhook: wrong Bearer token is 401 with EMPTY body', async () => {
   const res = await fetch(base() + '/internal/run-reminders', {
     method: 'POST',
     headers: { Authorization: 'Bearer wrong-secret' },
   });
   assert.strictEqual(res.status, 401);
+  assert.strictEqual((await res.text()).length, 0);
 });
 
-test('cron webhook: GET is rejected (POST-only)', async () => {
-  const res = await fetch(base() + '/internal/run-reminders', {
-    headers: { Authorization: 'Bearer test-cron-secret-0123456789abcdef' },
-  });
-  assert.notStrictEqual(res.status, 200); // 404 or 405 — never a pass
+test('cron webhook: GET is 404 (never triggers a pass)', async () => {
+  const res = await fetch(base() + '/internal/run-reminders', { headers: AUTH });
+  assert.strictEqual(res.status, 404);
 });
 
-test('cron webhook: valid Bearer runs a pass, returns counts only', async () => {
+test('cron webhook: valid Bearer returns 204 with EMPTY body', async () => {
   const res = await fetch(base() + '/internal/run-reminders', {
     method: 'POST',
-    headers: { Authorization: 'Bearer test-cron-secret-0123456789abcdef' },
+    headers: { ...AUTH, Accept: 'text/html' }, // browser-like Accept must NOT get HTML
   });
-  assert.strictEqual(res.status, 200);
-  const body = await res.json();
-  assert.ok(body.ok);
-  // counts-only: no patient data fields
-  assert.ok(!('sent' in body && Array.isArray(body.sent)));
-  assert.ok(!body.rows);
-  assert.ok(typeof body.candidates === 'number');
-  assert.ok(typeof body.sent === 'number');
-  assert.ok(typeof body.skipped === 'number');
+  assert.strictEqual(res.status, 204);
+  const body = await res.text();
+  assert.strictEqual(body.length, 0);
+  assert.ok(!/<html/i.test(body));
 });
 
-test('cron webhook: pass lock returns 202 when a pass is already running', async () => {
-  const reminders = require('../src/reminders');
-  // Simulate an in-flight pass by flipping the internal lock: start a pass
-  // against a slow fake db and call the webhook mid-flight.
-  const orig = reminders.passIsRunning;
-  // call webhook twice concurrently — second should see the first's lock
+test('cron webhook: no session cookies are set on the response', async () => {
+  const res = await fetch(base() + '/internal/run-reminders', { method: 'POST' });
+  const cookies = res.headers.getSetCookie();
+  // 401 path should mint NO cookies at all (route is before session mw).
+  assert.strictEqual(cookies.length, 0);
+});
+
+test('cron webhook: concurrent calls resolve fine (204/202 or 429 rate-limit), never crash', async () => {
   const [a, b] = await Promise.all([
-    fetch(base() + '/internal/run-reminders', {
-      method: 'POST',
-      headers: { Authorization: 'Bearer test-cron-secret-0123456789abcdef' },
-    }).then((r) => r.json().then((j) => ({ status: r.status, ...j }))),
+    fetch(base() + '/internal/run-reminders', { method: 'POST', headers: AUTH }),
     new Promise((resolve) => setTimeout(() => {
-      fetch(base() + '/internal/run-reminders', {
-        method: 'POST',
-        headers: { Authorization: 'Bearer test-cron-secret-0123456789abcdef' },
-      }).then((r) => r.json().then((j) => resolve({ status: r.status, ...j })));
-    }, 50)),
+      fetch(base() + '/internal/run-reminders', { method: 'POST', headers: AUTH })
+        .then(resolve);
+    }, 30)),
   ]);
-  // At least one succeeded; the other either ran after the lock released
-  // (200) or was skipped (202) — never a crash.
-  assert.ok(a.ok && b.ok);
-  assert.ok([200, 202].includes(a.status) && [200, 202].includes(b.status));
+  // First: pass ran (204) or lock-skip (202). Second: same, or 429 if the
+  // rate limiter (5/min) counts both — all acceptable, never a 500.
+  assert.ok([204, 202].includes(a.status), 'first: ' + a.status);
+  assert.ok([204, 202, 429].includes(b.status), 'second: ' + b.status);
 });
 
 test('teardown', async () => {
